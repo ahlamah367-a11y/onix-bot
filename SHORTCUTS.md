@@ -4,7 +4,7 @@
 
 أمر البناء هو `pip install -r requirements.txt` وأمر التشغيل هو `gunicorn app:app`. شغّل نسخة خادم واحدة مع تخزين دائم لملف SQLite. يستخدم التطبيق متغيّر PORT عند تشغيله مباشرة. لا ترفع ملفات البيانات أو المفاتيح للمستودع.
 
-1. سجّل في Discord Developer Portal للتطبيق 1533034270061236224 عنوان الرجوع المطابق حرفيًا `https://ox-store-ptsr.onrender.com/auth/callback`. فعّل Message Content Intent وServer Members Intent للبوت.
+1. سجّل في Discord Developer Portal للتطبيق 1533034270061236224 عنوان الرجوع المطابق حرفيًا `https://onix-bot-web.onrender.com/auth/callback`. فعّل Message Content Intent وServer Members Intent للبوت.
 2. في أسرار Render، ضع سر تطبيق Discord في `DISCORD_CLIENT_SECRET`. توكن البوت يبقى في تيرمكس وحده.
 3. ولّد قيمتين مختلفتين محليًا، كل واحدة بتشغيل `python -c "import secrets; print(secrets.token_urlsafe(48))"`. احفظ الأولى في `ONIX_SESSION_KEY` للموقع فقط، والثانية في `ONIX_SYNC_KEY` للموقع والبوت. تجنّب مشاركة القيم أو تصويرها.
 4. اضبط `ONIX_DATABASE` على ملف داخل القرص الدائم، مثل `/var/data/onix-panel.sqlite3` إذا كان القرص مربوطًا عند `/var/data`. المسار الافتراضي محلي. التخزين المؤقت قد يفقد إعدادات الكلمات والجلسات عند إعادة النشر. لا تستخدم قاعدة المتجر القديمة.
@@ -38,3 +38,14 @@ python mega_bot_upgraded-1.py
 على جهازك فقط، اضبط مفتاح مزامنة مشتركًا ثم شغّل الموقع بواسطة `ONIX_LOCAL=1 python app.py` وافتح العنوان المحلي المطبوع. رمز الطرفية لمرة واحدة يتيح إدارة كل السيرفرات المربوطة بهذه النسخة المحلية، فلا تشاركه ولا تعرض المنفذ للإنترنت. شغّل البوت في جلسة ثانية مع `ONIX_URL=http://127.0.0.1:8787`. قاعدة البيانات المحلية منفصلة عن Render.
 
 للاختبارات شغّل `python -m unittest -q test_panel` في الموقع و`python -m unittest -q test_dashboard test_onix_tickets test_store test_shortcuts` في البوت.
+
+## نقل اختصارات أونكس
+
+للانتقال من الموقع القديم فقط، عند أول تشغيل بعد التحديث، استخدم داخل جلسة البوت التي تحتوي مفتاح المزامنة والتوكن
+
+```bash
+unset ONIX_URL
+ONIX_IMPORT_ONCE=1 python mega_bot_upgraded-1.py
+```
+
+يطلب هذا الخيار الإعدادات من الخدمة السابقة مرة واحدة باستخدام نفس مفتاح المزامنة. لا تستخدمه بعد إيقاف الخدمة السابقة أو نقل ملكيتها. في المرات التالية استخدم التشغيل المعتاد. يحتفظ البوت بالاختصارات في مجلد ~/.onix الخاص على الجهاز. لا ترفع المجلد أو تشاركه. لا تُستبدل إعدادات محفوظة بالفعل على الموقع الجديد.

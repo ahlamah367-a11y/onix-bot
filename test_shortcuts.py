@@ -184,3 +184,27 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         self.a.last-=40
         self.assertFalse(await self.a.handle(m))
 
+
+    async def test_dashboard_migration(self):
+        from onix_aliases import DASHBOARD,LEGACY
+        a=type(self.a)(self.a.bot)
+        a.bot.user=NS(id=99)
+        a.url=DASHBOARD
+        a.migrate=True
+        a.last=0
+        a.backup=None
+        a.payload=lambda: {"bot":"99","guilds":{"100":{}}}
+        previous={"100":[3,{"avatar":rule("افتار")}]}
+        new={"100":[4,{"avatar":rule("صورة")}]}
+        with tempfile.TemporaryDirectory() as tmp, patch("onix_aliases.Path.home",return_value=Path(tmp)),patch.object(a,"request",new_callable=AsyncMock) as send:
+            send.side_effect=[previous,previous,new,{"100":[0,{}]},new]
+            await a.sync(None)
+            self.assertEqual(send.await_args_list[0].args[1],LEGACY)
+            self.assertEqual(send.await_args_list[1].args[1],DASHBOARD)
+            self.assertEqual(send.await_args_list[1].args[2]["restore"],previous)
+            self.assertTrue((Path(tmp)/".onix/99-shortcuts.before-move.json").exists())
+            await a.sync(None)
+            await a.sync(None)
+            self.assertEqual(send.await_args.args[2]["restore"],new)
+            self.assertEqual(a.lookup(100,"صورة")[0],"avatar")
+            self.assertEqual(sum(call.args[1]==LEGACY for call in send.await_args_list),1)

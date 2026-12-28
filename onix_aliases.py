@@ -1,6 +1,9 @@
 """Receive per-server message shortcuts. Slash commands remain unchanged."""
 import asyncio
 import logging
+import json
+import tempfile
+from pathlib import Path
 import os
 import re
 import time
@@ -197,15 +200,26 @@ class Confirmation(discord.ui.View):
         except discord.HTTPException:
             pass
 
+DASHBOARD="https://onix-bot-web.onrender.com"
+LEGACY="https://ox-store-ptsr.onrender.com"
+
+def persist(path,settings):
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile("w",encoding="utf-8",dir=path.parent,delete=False) as out:
+        json.dump(settings,out,ensure_ascii=False)
+    os.replace(out.name,path)
+
 class Aliases:
     def __init__(self,bot):
         self.bot=bot
         self.task=None
         self.tables={}
         self.cooldowns={}
-        self.url=os.getenv("ONIX_URL","https://ox-store-ptsr.onrender.com").rstrip("/")
+        self.url=os.getenv("ONIX_URL",DASHBOARD).rstrip("/")
         self.key=os.getenv("ONIX_SYNC_KEY","")
         self.last=0
+        self.backup=None
+        self.migrate=os.getenv("ONIX_IMPORT_ONCE")=="1" and self.url==DASHBOARD
 
     def start(self):
         if not self.key:
@@ -234,12 +248,52 @@ class Aliases:
         self.last=time.monotonic()
         self.cooldowns={k:v for k,v in self.cooldowns.items() if v>self.last}
 
-    async def sync(self,http):
-        async with http.post(self.url+"/api/sync",json=self.payload(),allow_redirects=False,
+    async def request(self,http,url,payload):
+        async with http.post(url+"/api/sync",json=payload,allow_redirects=False,
                 headers={"Authorization":"Bearer "+self.key}) as response:
             if response.status!=200:
-                raise ValueError("sync rejected")
-            self.update((await response.json())["settings"])
+                raise ValueError(f"sync rejected ({response.status})")
+            result=(await response.json())["settings"]
+            for gid in payload["guilds"]:
+                version,rules=result[gid]
+                if type(version) is not int or version<0:
+                    raise ValueError("Invalid version")
+                validate(rules)
+            return result
+
+    async def sync(self,http):
+        payload=self.payload()
+        if self.url!=DASHBOARD:
+            self.update(await self.request(http,self.url,payload))
+            return
+        path=Path.home()/".onix"/(payload["bot"]+"-shortcuts.json")
+        if self.backup is None:
+            self.backup=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if self.migrate:
+            previous=await self.request(http,LEGACY,payload)
+            available={gid:v for gid,v in previous.items() if v[0]>0}
+            if available:
+                persist(path.with_suffix(".before-move.json"),available)
+                for gid,v in available.items():
+                    self.backup.setdefault(gid,v)
+                persist(path,self.backup)
+            self.migrate=False
+            print("ONIX • سيرفرات لها إعدادات سابقة:",len(available),flush=True)
+        if not self.last or set(self.tables)!=set(g.id for g in self.bot.guilds):
+            payload["restore"]={k:v for k,v in self.backup.items() if k in payload["guilds"]}
+        data=await self.request(http,DASHBOARD,payload)
+        if any(v[0]==0 and k in self.backup for k,v in data.items()):
+            payload["restore"]={k:self.backup[k] for k,v in data.items() if v[0]==0 and k in self.backup}
+            data=await self.request(http,DASHBOARD,payload)
+            if any(data[k][0]==0 for k in payload["restore"]):
+                raise ValueError("Restore not acknowledged")
+        updated={**self.backup,**{k:v for k,v in data.items() if v[0]>0}}
+        if updated!=self.backup:
+            persist(path,updated)
+            self.backup=updated
+        if not self.last:
+            print("ONIX • تم الاتصال بالموقع الجديد. عدد السيرفرات:",len(data),flush=True)
+        self.update(data)
 
     async def loop(self):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
@@ -247,7 +301,7 @@ class Aliases:
                 try:
                     if self.bot.is_ready():
                         await self.sync(http)
-                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError) as err:
+                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError) as err:
                     LOG.warning("ONIX dashboard unavailable (%s)",type(err).__name__)
                 await asyncio.sleep(5)
 
