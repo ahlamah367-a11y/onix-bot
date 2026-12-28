@@ -11,6 +11,7 @@ from pathlib import Path
 from contextlib import closing
 import onix_dashboard as dashboard_ui
 import onix_store
+import onix_aliases
 from datetime import datetime, timedelta, timezone
 from flask import Flask
 
@@ -1068,6 +1069,9 @@ async def on_message(message):
         return
 
     if await anti_check(message):
+        return
+
+    if await shortcuts.handle(message):
         return
 
     await mega_message_listener(message)
@@ -2467,6 +2471,7 @@ async def ping(interaction: discord.Interaction):
 
 @bot.event
 async def on_ready():
+    shortcuts.start()
     print(f"🤖 Bot Online: {bot.user}")
 
     # إضافة Persistent Views الخاصة بالأزرار التي يجب أن تعمل بعد إعادة التشغيل
@@ -3321,6 +3326,7 @@ onix_tickets.install(bot)
 store = onix_store.Store(mega_db,filter_settings,shop_safe_role,role_allowed)
 store.install(bot)
 dashboard_ui.install(bot, extra_commands, filter_settings, application_types, mega_setting, finished_draws)
+shortcuts = onix_aliases.Aliases(bot)
 
 
 if __name__ == "__main__":

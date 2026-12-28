@@ -1,0 +1,125 @@
+import os
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, MagicMock, patch
+import discord
+from alias_rules import COMMANDS, validate
+from onix_aliases import resolve, permitted, parse, launch, DIRECT
+
+def rule(word):
+    return dict(words=[word],enabled=True,delete=False,cooldown=0,allow_channels=[],deny_channels=[],allow_roles=[],deny_roles=[])
+
+class TestShortcuts(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.old=Path.cwd()
+        cls.tmp=tempfile.TemporaryDirectory()
+        os.chdir(cls.tmp.name)
+        cls.bot=runpy.run_path(str(Path(__file__).resolve().with_name("mega_bot_upgraded-1.py")))["bot"]
+        from onix_aliases import Aliases
+        cls.a=Aliases(cls.bot)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.chdir(cls.old)
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.m=m=MagicMock()
+        m.guild.id=100
+        self.a.bot=NS(guilds=[m.guild],tree=self.bot.tree,onix_registry=self.bot.onix_registry)
+        m.guild.me.id=11
+        m.guild.owner_id=22
+        m.author=MagicMock(spec=discord.Member,id=22,roles=[NS(id=55)],bot=False)
+        m.author.guild_permissions=discord.Permissions.all()
+        m.guild.default_role=MagicMock()
+        m.channel=MagicMock(spec=discord.TextChannel,id=3)
+        m.channel.permissions_for.return_value=discord.Permissions.all()
+        m.channel.overwrites_for.return_value=discord.PermissionOverwrite()
+        m.channel.send=AsyncMock()
+        m.channel.set_permissions=AsyncMock()
+        m.attachments=[]
+        m.webhook_id=None
+        m.guild.get_member.return_value=MagicMock(spec=discord.Member,id=44)
+        self.a.cooldowns={}
+        self.a.update({"100":[1,{"lock":rule("قفل"),"warn":rule("تحذير")}]})
+
+    def test_map(self):
+        slash={c.qualified_name for c in self.bot.tree.walk_commands() if isinstance(c,discord.app_commands.Command)}
+        self.assertEqual(len(slash),63)
+        self.assertTrue(slash<=COMMANDS.keys())
+        for name in COMMANDS:
+            with self.subTest(name=name):
+                self.assertIsInstance(resolve(self.bot,name),discord.app_commands.Command)
+    def test_duplicate(self):
+        with self.assertRaises(ValueError):
+            validate({"lock":rule("LOCK"),"warn":rule("lock")})
+        with self.assertRaises(ValueError):
+            validate({"lock":rule("بدون مسافات")})
+    def test_scopes(self):
+        m=self.m
+        for k,v in [("deny_channels",["3"]),("allow_channels",["4"]),("deny_roles",["55"]),("allow_roles",["56"]),("enabled",False)]:
+            self.assertFalse(permitted("lock",dict(rule("قفل"),**{k:v}),m.author,m.channel))
+    async def test_word(self):
+        m=self.m
+        for m.content in ("قفل الشات","لا قفل","تحذير الكل","تحذير <@44>"):
+            self.assertFalse(await self.a.handle(m))
+        m.content="قفل"
+        m.channel.permissions_for.return_value=discord.Permissions.text()
+        self.assertFalse(await self.a.handle(m))
+        m.channel.permissions_for.return_value=discord.Permissions.all()
+        self.assertTrue(await self.a.handle(m))
+        m.channel.set_permissions.assert_awaited_once()
+        self.a.update({"100":[2,{"unlock":rule("فتح")}]})
+        self.assertFalse(await self.a.handle(m))
+        m.content="فتح"
+        self.assertTrue(await self.a.handle(m))
+        self.assertEqual(2,m.channel.set_permissions.await_count)
+    async def test_warning(self):
+        m=self.m
+        m.content="تحذير <@44> سبام"
+        self.assertEqual(parse(m,"warn","<@44> سبام")["reason"],"سبام")
+        self.assertTrue(await self.a.handle(m))
+        m.channel.send.assert_awaited_once()
+    async def test_all_launchers(self):
+        for name in COMMANDS:
+            if name in DIRECT|{"ban","kick","clear"}:
+                continue
+            with self.subTest(name=name):
+                cmd=resolve(self.bot,name)
+                i=MagicMock()
+                i.user=self.m.author
+                i.guild=self.m.guild
+                i.permissions=discord.Permissions.all()
+                i.response.send_message=AsyncMock()
+                with patch.object(cmd,"_callback",AsyncMock()) as cb:
+                    await launch(self.a,i,name,'اختبار',self.m)
+                    if not cb.called:
+                        view=i.response.send_message.await_args.kwargs["view"]
+                        self.assertIs(view.cmd,cmd)
+                        self.assertLessEqual(len(view.children),25)
+    async def test_confirmation(self):
+        m=self.m
+        m.content="حظر <@44>"
+        self.a.update({"100":[3,{"ban":rule("حظر")}]})
+        await self.a.handle(m)
+        view=m.channel.send.await_args.kwargs["view"]
+        self.a.update({"100":[4,{}]})
+        i=MagicMock(guild=m.guild,user=m.author,channel=m.channel)
+        i.response.edit_message=AsyncMock()
+        await view.execute.callback(i)
+        i.response.edit_message.assert_awaited_once()
+        m.guild.get_member.return_value.ban.assert_not_called()
+    async def test_cooldown(self):
+        m=self.m
+        m.content="افتار"
+        self.a.update({"100":[3,{"avatar":dict(rule("افتار"),cooldown=10)}]})
+        m.author.display_avatar.url="https://example.com/image.png"
+        await self.a.handle(m)
+        await self.a.handle(m)
+        self.assertEqual(1,m.channel.send.await_count)
+        self.a.last-=40
+        self.assertFalse(await self.a.handle(m))

@@ -40,6 +40,8 @@ LABELS = dict(pair.split("=",1) for pair in (
 LABELS["upload"]="ملف صورة من الجهاز"
 LABELS.update({f"q{k}": f"السؤال {k}" for k in range(1,6)})
 LABELS["options"]="الخيارات مفصولة بعلامة |"
+LABELS.update(ticket_id="معرّف نوع التذكرة مثل ticket_1", hours="عدد ساعات الخمول", mode="وضع التذكرة",
+              level="الأولوية", note="الملاحظة", suggestion="نص الاقتراح")
 CONFIRM=set("ban kick roleall clear clearwarns remove-warning set-balance gate reset-panels verification-setup application-remove-type verification-question-remove welcome-remove member-count-remove remove-logs giveaway-reroll".split())
 
 
@@ -285,7 +287,7 @@ class Menu(discord.ui.View):
     async def param_menu(self,i,p,row):
         text=LABELS.get(p.name,p.name)+(" *" if p.required else "")
         if p.choices:
-            opts=[(c.name, c if p.name in ("buttons","question_type") else c.value) for c in p.choices]
+            opts=[(c.name, c if p.name in ("buttons","question_type","level","mode") else c.value) for c in p.choices]
         elif p.type.name=="boolean":
             opts=[("نعم",True),("لا",False)]
         elif p.name=="message_id":

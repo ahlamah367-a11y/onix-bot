@@ -1,0 +1,872 @@
+{
+ "lock": [
+  "قفل الروم",
+  "قفل",
+  "",
+  "manage_channels"
+ ],
+ "unlock": [
+  "فتح الروم",
+  "فتح",
+  "",
+  "manage_channels"
+ ],
+ "warn": [
+  "تحذير عضو",
+  "تحذير",
+  "@عضو السبب",
+  "manage_messages"
+ ],
+ "timeout": [
+  "تايم أوت",
+  "ميوت",
+  "@عضو 10m السبب",
+  "moderate_members"
+ ],
+ "unmute": [
+  "فك التايم أوت",
+  "فك",
+  "@عضو",
+  "moderate_members"
+ ],
+ "kick": [
+  "طرد عضو",
+  "طرد",
+  "@عضو السبب",
+  "kick_members"
+ ],
+ "ban": [
+  "حظر عضو",
+  "باند",
+  "@عضو السبب",
+  "ban_members"
+ ],
+ "clear": [
+  "مسح الرسائل",
+  "مسح",
+  "50",
+  "manage_messages"
+ ],
+ "avatar": [
+  "صورة العضو",
+  "افتار",
+  "[@عضو]",
+  ""
+ ],
+ "balance": [
+  "رصيد العضو",
+  "رصيد",
+  "[@عضو]",
+  ""
+ ],
+ "shop": [
+  "فتح المتجر",
+  "متجر",
+  "",
+  ""
+ ],
+ "afk": [
+  "تفعيل وضع AFK",
+  "afk",
+  "",
+  ""
+ ],
+ "stats": [
+  "إحصائيات السيرفر",
+  "stats",
+  "",
+  ""
+ ],
+ "poll": [
+  "إنشاء تصويت",
+  "poll",
+  "",
+  ""
+ ],
+ "warnings": [
+  "عرض تحذيرات السيرفر أو تحذيرات عضو محدد",
+  "warnings",
+  "",
+  ""
+ ],
+ "suggest": [
+  "إرسال اقتراح",
+  "suggest",
+  "",
+  ""
+ ],
+ "userinfo": [
+  "عرض معلومات العضو",
+  "userinfo",
+  "",
+  ""
+ ],
+ "serverinfo": [
+  "عرض معلومات السيرفر",
+  "serverinfo",
+  "",
+  ""
+ ],
+ "ping": [
+  "سرعة استجابة البوت",
+  "ping",
+  "",
+  ""
+ ],
+ "daily": [
+  "استلام المكافأة اليومية",
+  "daily",
+  "",
+  ""
+ ],
+ "pay": [
+  "تحويل عملات إلى عضو",
+  "pay",
+  "",
+  ""
+ ],
+ "giveaway": [
+  "إنشاء قيف أواي بمدة مثل 30s أو 5m أو 2h أو 1d",
+  "giveaway",
+  "",
+  ""
+ ],
+ "ticket claim": [
+  "استلام التذكرة",
+  "ticket-claim",
+  "",
+  ""
+ ],
+ "ticket close": [
+  "إغلاق التذكرة من الإدارة مع سبب",
+  "ticket-close",
+  "",
+  ""
+ ],
+ "ticket rename": [
+  "تغيير اسم التذكرة",
+  "ticket-rename",
+  "",
+  ""
+ ],
+ "ticket priority": [
+  "تحديد أولوية التذكرة",
+  "ticket-priority",
+  "",
+  ""
+ ],
+ "ticket add": [
+  "إضافة عضو للتذكرة",
+  "ticket-add",
+  "",
+  ""
+ ],
+ "ticket remove": [
+  "إزالة عضو من التذكرة",
+  "ticket-remove",
+  "",
+  ""
+ ],
+ "ticket lock": [
+  "قفل الكتابة في التذكرة",
+  "ticket-lock",
+  "",
+  ""
+ ],
+ "ticket unlock": [
+  "فتح الكتابة في التذكرة",
+  "ticket-unlock",
+  "",
+  ""
+ ],
+ "ticket reopen": [
+  "إعادة فتح التذكرة",
+  "ticket-reopen",
+  "",
+  ""
+ ],
+ "ticket move": [
+  "نقل التذكرة",
+  "ticket-move",
+  "",
+  ""
+ ],
+ "ticket auto-move": [
+  "نقل التذكرة تلقائياً إلى كاتجوري",
+  "ticket-auto-move",
+  "",
+  ""
+ ],
+ "ticket info": [
+  "عرض معلومات التذكرة الحالية",
+  "ticket-info",
+  "",
+  ""
+ ],
+ "ticket note": [
+  "إضافة ملاحظة للتذكرة",
+  "ticket-note",
+  "",
+  ""
+ ],
+ "ticket notes": [
+  "عرض ملاحظات التذكرة",
+  "ticket-notes",
+  "",
+  ""
+ ],
+ "ticket claimer-count": [
+  "عدد التذاكر التي استلمها إداري",
+  "ticket-claimer-count",
+  "",
+  ""
+ ],
+ "ticket top-claimers": [
+  "ترتيب الإداريين حسب عدد التذاكر المستلمة",
+  "ticket-top-claimers",
+  "",
+  ""
+ ],
+ "ticket stats": [
+  "إحصائيات التذاكر",
+  "ticket-stats",
+  "",
+  ""
+ ],
+ "ticket-admin reload-data": [
+  "إعادة تحميل قاعدة البيانات",
+  "ticket-admin-reload-data",
+  "",
+  ""
+ ],
+ "ticket-admin backup-tickets": [
+  "عمل نسخة احتياطية",
+  "ticket-admin-backup-tickets",
+  "",
+  ""
+ ],
+ "ticket-admin restore-backup": [
+  "استرجاع نسخة احتياطية",
+  "ticket-admin-restore-backup",
+  "",
+  ""
+ ],
+ "ticket-admin add-manager": [
+  "إضافة مدير لنظام التذاكر",
+  "ticket-admin-add-manager",
+  "",
+  ""
+ ],
+ "ticket-admin auto-setup": [
+  "إعداد نظام التذاكر تلقائياً",
+  "ticket-admin-auto-setup",
+  "",
+  ""
+ ],
+ "ticket-admin system-info": [
+  "معلومات النظام",
+  "ticket-admin-system-info",
+  "",
+  ""
+ ],
+ "ticket-admin dashboard": [
+  "لوحة إحصائيات التذاكر",
+  "ticket-admin-dashboard",
+  "",
+  ""
+ ],
+ "ticket-admin form": [
+  "تفعيل نموذج أسئلة لنوع تذكرة",
+  "ticket-admin-form",
+  "",
+  ""
+ ],
+ "ticket-admin mode": [
+  "تفعيل الوضع الخاص أو الجماعي لنوع تذكرة",
+  "ticket-admin-mode",
+  "",
+  ""
+ ],
+ "ticket-admin inactivity": [
+  "أرشفة التذكرة بعد الخمول أو تعطيل الأرشفة بقيمة صفر",
+  "ticket-admin-inactivity",
+  "",
+  ""
+ ],
+ "ticket-log": [
+  "فتح لوحة إعداد رومات سجلات التذاكر",
+  "ticket-log",
+  "",
+  ""
+ ],
+ "ticket-panel": [
+  "إدارة أنواع التذاكر والبانلات وربطها",
+  "ticket-panel",
+  "",
+  ""
+ ],
+ "inventory": [
+  "مشترياتي وسجل الطلبات",
+  "inventory",
+  "",
+  ""
+ ],
+ "dashboard": [
+  "لوحة تحكم ONIX",
+  "dashboard",
+  "",
+  ""
+ ],
+ "help": [
+  "عرض الوظائف حسب صلاحياتك",
+  "help",
+  "",
+  ""
+ ],
+ "mod": [
+  "الإشراف والعقوبات",
+  "mod",
+  "",
+  ""
+ ],
+ "application-panel": [
+  "التقديمات",
+  "application-panel",
+  "",
+  ""
+ ],
+ "protection": [
+  "الحماية",
+  "protection",
+  "",
+  ""
+ ],
+ "logs": [
+  "السجلات والدلائل",
+  "logs",
+  "",
+  ""
+ ],
+ "welcome": [
+  "الترحيب والعداد",
+  "welcome",
+  "",
+  ""
+ ],
+ "verification": [
+  "التحقق",
+  "verification",
+  "",
+  ""
+ ],
+ "roles": [
+  "الرتب",
+  "roles",
+  "",
+  ""
+ ],
+ "channel": [
+  "إدارة الرومات",
+  "channel",
+  "",
+  ""
+ ],
+ "autoreply": [
+  "الردود التلقائية",
+  "autoreply",
+  "",
+  ""
+ ],
+ "economy": [
+  "الاقتصاد والمتجر",
+  "economy",
+  "",
+  ""
+ ],
+ "publish": [
+  "الإعلانات والبانلات",
+  "publish",
+  "",
+  ""
+ ],
+ "menu:remove-warning": [
+  "حذف تحذير واحد برقم السجل",
+  "remove-warning",
+  "",
+  ""
+ ],
+ "menu:clearwarns": [
+  "مسح تحذيرات عضو",
+  "clearwarns",
+  "",
+  ""
+ ],
+ "menu:history": [
+  "سجل إجراءات العضو",
+  "history",
+  "",
+  ""
+ ],
+ "menu:nickname": [
+  "تغيير اسم عضو",
+  "nickname",
+  "",
+  ""
+ ],
+ "menu:move": [
+  "نقل عضو إلى روم صوتي",
+  "move",
+  "",
+  ""
+ ],
+ "menu:deafen": [
+  "تغميض صوت عضو",
+  "deafen",
+  "",
+  ""
+ ],
+ "menu:undeafen": [
+  "إلغاء تغميض صوت عضو",
+  "undeafen",
+  "",
+  ""
+ ],
+ "menu:evidence-time": [
+  "حفظ دليل تايم على عضو",
+  "evidence-time",
+  "",
+  ""
+ ],
+ "menu:evidence-warn": [
+  "حفظ دليل تحذير على عضو",
+  "evidence-warn",
+  "",
+  ""
+ ],
+ "menu:evidence-ban": [
+  "حفظ دليل باند على عضو",
+  "evidence-ban",
+  "",
+  ""
+ ],
+ "menu:evidence-kick": [
+  "حفظ دليل كيك على عضو",
+  "evidence-kick",
+  "",
+  ""
+ ],
+ "menu:application-panel": [
+  "نشر بانل التقديم",
+  "application-panel",
+  "",
+  ""
+ ],
+ "menu:application-add-type": [
+  "إضافة نوع تقديم مع رتبة خاصة وتحديث البانل تلقائياً",
+  "application-add-type",
+  "",
+  ""
+ ],
+ "menu:application-remove-type": [
+  "حذف نوع تقديم",
+  "application-remove-type",
+  "",
+  ""
+ ],
+ "menu:application-set-questions": [
+  "تحديد أسئلة نوع تقديم",
+  "application-set-questions",
+  "",
+  ""
+ ],
+ "menu:application-set-role": [
+  "رتبة القبول الاحتياطية",
+  "application-set-role",
+  "",
+  ""
+ ],
+ "menu:application-description": [
+  "تعديل وصف بانل التقديم",
+  "application-description",
+  "",
+  ""
+ ],
+ "menu:application-list": [
+  "عرض التقديمات الحالية",
+  "application-list",
+  "",
+  ""
+ ],
+ "menu:applications-open": [
+  "فتح أو إغلاق استقبال الطلبات",
+  "applications-open",
+  "",
+  ""
+ ],
+ "menu:review-team": [
+  "اختيار رتبة مراجعة التقديمات",
+  "review-team",
+  "",
+  ""
+ ],
+ "menu:automod": [
+  "حماية السبام والتكرار",
+  "automod",
+  "",
+  ""
+ ],
+ "menu:anti-links": [
+  "منع الروابط",
+  "anti-links",
+  "",
+  ""
+ ],
+ "menu:anti-invite": [
+  "منع دعوات السيرفرات",
+  "anti-invite",
+  "",
+  ""
+ ],
+ "menu:badword-add": [
+  "إضافة كلمة ممنوعة",
+  "badword-add",
+  "",
+  ""
+ ],
+ "menu:badword-list": [
+  "عرض الكلمات الممنوعة أو حذف كلمة محددة",
+  "badword-list",
+  "",
+  ""
+ ],
+ "menu:filter-config": [
+  "المنشن والتكرار والعقوبة بالدقائق، صفر للحذف فقط",
+  "filter-config",
+  "",
+  ""
+ ],
+ "menu:exceptions": [
+  "إضافة أو إزالة استثناء روم أو رتبة",
+  "exceptions",
+  "",
+  ""
+ ],
+ "menu:set-mod-role": [
+  "تحديد رتبة الإدارة",
+  "set-mod-role",
+  "",
+  ""
+ ],
+ "menu:logs-setup": [
+  "تعديل سجلات الرسائل والأعضاء والإدارة والأوامر",
+  "logs-setup",
+  "",
+  ""
+ ],
+ "menu:extra-logs": [
+  "سجلات الصوت والرتب والرومات",
+  "extra-logs",
+  "",
+  ""
+ ],
+ "menu:evidence-setup": [
+  "تحديد روم دلائل الإدارة",
+  "evidence-setup",
+  "",
+  ""
+ ],
+ "menu:set-logs": [
+  "سجل الدخول والخروج والحظر الإضافي",
+  "set-logs",
+  "",
+  ""
+ ],
+ "menu:remove-logs": [
+  "إيقاف السجل الإضافي",
+  "remove-logs",
+  "",
+  ""
+ ],
+ "menu:set-welcome": [
+  "تعداد وتخصيص رسالة الترحيب وأعضاء السيرفر",
+  "set-welcome",
+  "",
+  ""
+ ],
+ "menu:welcome-style": [
+  "تخصيص الترحيب وتفعيله أو إيقافه",
+  "welcome-style",
+  "",
+  ""
+ ],
+ "menu:welcome-test": [
+  "معاينة الترحيب هنا",
+  "welcome-test",
+  "",
+  ""
+ ],
+ "menu:welcome-remove": [
+  "حذف إعداد الترحيب",
+  "welcome-remove",
+  "",
+  ""
+ ],
+ "menu:member-count-setup": [
+  "إعداد عداد الأعضاء",
+  "member-count-setup",
+  "",
+  ""
+ ],
+ "menu:member-count-remove": [
+  "حذف عداد الأعضاء",
+  "member-count-remove",
+  "",
+  ""
+ ],
+ "menu:autorole": [
+  "تحديد رتبة تلقائية",
+  "autorole",
+  "",
+  ""
+ ],
+ "menu:verification-setup": [
+  "إعداد رتب وروم التحقق",
+  "verification-setup",
+  "",
+  ""
+ ],
+ "menu:gate": [
+  "تقييد روم عام واحد للموثقين",
+  "gate",
+  "",
+  ""
+ ],
+ "menu:verification-panel": [
+  "إعادة نشر بانل التحقق",
+  "verification-panel",
+  "",
+  ""
+ ],
+ "menu:verification-question-add": [
+  "إضافة سؤال مخصص لنظام التحقق",
+  "verification-question-add",
+  "",
+  ""
+ ],
+ "menu:verification-question-list": [
+  "عرض الأسئلة المخصصة لنظام التحقق",
+  "verification-question-list",
+  "",
+  ""
+ ],
+ "menu:verification-question-remove": [
+  "حذف سؤال مخصص حسب رقمه",
+  "verification-question-remove",
+  "",
+  ""
+ ],
+ "menu:verify-preview": [
+  "معاينة أسئلة التحقق دون تغيير الرتب",
+  "verify-preview",
+  "",
+  ""
+ ],
+ "menu:addrole": [
+  "إعطاء رتبة لعضو",
+  "addrole",
+  "",
+  ""
+ ],
+ "menu:removerole": [
+  "إزالة رتبة من عضو",
+  "removerole",
+  "",
+  ""
+ ],
+ "menu:createrole": [
+  "إنشاء رتبة جديدة",
+  "createrole",
+  "",
+  ""
+ ],
+ "menu:roleall": [
+  "إعطاء رتبة لكل أعضاء السيرفر",
+  "roleall",
+  "",
+  ""
+ ],
+ "menu:rolelist": [
+  "عرض رتب السيرفر",
+  "rolelist",
+  "",
+  ""
+ ],
+ "menu:reaction-role": [
+  "إنشاء بانل أخذ/إزالة رتبة عبر الأزرار",
+  "reaction-role",
+  "",
+  ""
+ ],
+ "menu:hide": [
+  "إخفاء الروم",
+  "hide",
+  "",
+  ""
+ ],
+ "menu:unhide": [
+  "إظهار الروم",
+  "unhide",
+  "",
+  ""
+ ],
+ "menu:slowmode": [
+  "تحديد سرعة الرسائل",
+  "slowmode",
+  "",
+  ""
+ ],
+ "menu:channelinfo": [
+  "معلومات الروم الحالي",
+  "channelinfo",
+  "",
+  ""
+ ],
+ "menu:autoreply-add": [
+  "إضافة أو تعديل رد",
+  "autoreply-add",
+  "",
+  ""
+ ],
+ "menu:autoreply-remove": [
+  "حذف رد تلقائي",
+  "autoreply-remove",
+  "",
+  ""
+ ],
+ "menu:replies": [
+  "عرض الردود التلقائية",
+  "replies",
+  "",
+  ""
+ ],
+ "menu:reply-scope": [
+  "تفعيل الردود وتحديد النطاق، الفارغ للجميع",
+  "reply-scope",
+  "",
+  ""
+ ],
+ "menu:shop-manage": [
+  "إدارة المنتجات وطلبات الخدمات",
+  "shop-manage",
+  "",
+  ""
+ ],
+ "menu:daily-amount": [
+  "المكافأة اليومية، صفر للعودة للوضع العشوائي",
+  "daily-amount",
+  "",
+  ""
+ ],
+ "menu:set-balance": [
+  "ضبط رصيد عضو",
+  "set-balance",
+  "",
+  ""
+ ],
+ "menu:transactions": [
+  "آخر معاملات المتجر والتحويلات",
+  "transactions",
+  "",
+  ""
+ ],
+ "menu:dm": [
+  "إرسال رسالة خاصة لعضو",
+  "dm",
+  "",
+  ""
+ ],
+ "menu:announce": [
+  "إرسال إعلان Embed",
+  "announce",
+  "",
+  ""
+ ],
+ "menu:say": [
+  "جعل البوت يرسل رسالة",
+  "say",
+  "",
+  ""
+ ],
+ "menu:embed": [
+  "إرسال رسالة Embed من البوت",
+  "embed",
+  "",
+  ""
+ ],
+ "menu:rules": [
+  "إرسال القوانين",
+  "rules",
+  "",
+  ""
+ ],
+ "menu:panel": [
+  "إنشاء بانل عام سريع مع تحديد الألوان والصورة",
+  "panel",
+  "",
+  ""
+ ],
+ "menu:general-panel": [
+  "إنشاء بانل عام بأزرار قابلة للتخصيص والألوان والصور",
+  "general-panel",
+  "",
+  ""
+ ],
+ "menu:reset-panels": [
+  "إزالة أزرار رسالة واحدة للبوت",
+  "reset-panels",
+  "",
+  ""
+ ],
+ "menu:suggestion-setup": [
+  "إعداد روم الاقتراحات",
+  "suggestion-setup",
+  "",
+  ""
+ ],
+ "menu:giveaway-reroll": [
+  "إعادة سحب قيف أواي منتهي",
+  "giveaway-reroll",
+  "",
+  ""
+ ],
+ "menu:botinfo": [
+  "معلومات البوت",
+  "botinfo",
+  "",
+  ""
+ ],
+ "menu:uptime": [
+  "مدة تشغيل البوت",
+  "uptime",
+  "",
+  ""
+ ],
+ "menu:afk-list": [
+  "عرض جميع الأعضاء الموجودين في وضع AFK",
+  "afk-list",
+  "",
+  ""
+ ],
+ "menu:afk-status": [
+  "عرض حالة AFK لعضو",
+  "afk-status",
+  "",
+  ""
+ ],
+ "menu:afk-remove": [
+  "إزالة AFK عن عضو يدويًا",
+  "afk-remove",
+  "",
+  ""
+ ]
+}
