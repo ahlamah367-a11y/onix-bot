@@ -11,7 +11,7 @@ import discord
 import onix_dashboard as dashboard
 import onix_tickets
 
-DIRECT = {"lock","unlock","warn","timeout","unmute","avatar","balance","stats","ping","serverinfo","userinfo"}
+DIRECT = {"afk","lock","unlock","warn","timeout","unmute","avatar","balance","stats","ping","serverinfo","userinfo"}
 TEXT = DIRECT | {"ban","kick","clear"}
 
 def resolve(bot,name):
@@ -74,6 +74,8 @@ def metadata(guild, applied):
         channels={str(c.id):c.name for c in guild.text_channels})
 
 def parse(message, name, args):
+    if name=="afk":
+        return ({"reason":args} if args else {}) if len(args)<=400 and "\n" not in args else None
     if name not in TEXT or name in ("lock","unlock","stats","ping","serverinfo"):
         return {} if not args else None
     if name=="clear":

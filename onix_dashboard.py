@@ -165,7 +165,7 @@ class Menu(discord.ui.View):
         self.clear_items()
         title="ONIX • "+("دليل الأوامر" if self.help_only else "لوحة التحكم")
         e=discord.Embed(title=title,color=discord.Color.blurple())
-        if self.section is None:
+        if self.section is None and self.cmd is None:
             options=[]
             for key,(label,_) in SECTIONS.items():
                 if key=="tickets" or await self.reg.available(i,key):

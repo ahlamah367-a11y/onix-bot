@@ -100,7 +100,30 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
                     if not cb.called:
                         view=i.response.send_message.await_args.kwargs["view"]
                         self.assertIs(view.cmd,cmd)
+                        card=i.response.send_message.await_args.kwargs["embed"]
+                        self.assertNotEqual(card.title,"ONIX • لوحة التحكم")
+                        self.assertTrue(any(getattr(child,"label",None)=="تنفيذ" for child in view.children))
                         self.assertLessEqual(len(view.children),25)
+    async def test_direct_afk(self):
+        m=self.m
+        m.author.display_avatar.url="https://example.com/avatar.png"
+        self.a.update({"100":[1,{"afk":rule("afk")}]})
+        state=resolve(self.bot,"afk").callback.__globals__
+        for content,reason in [("Afk","غير متوفر"),("AFK مشغول شوي","مشغول شوي")]:
+            m.content=content
+            state["remove_user_afk"]("100","22")
+            m.channel.send.reset_mock()
+            self.assertTrue(await self.a.handle(m))
+            sent=m.channel.send.await_args.kwargs
+            self.assertNotIn("view",sent)
+            self.assertIn("تم تفعيل",sent["embed"].title)
+            self.assertEqual(state["get_user_afk"]("100","22")["reason"],reason)
+        m.content="رجعت"
+        m.mentions=[]
+        m.reply=AsyncMock()
+        await state["handle_afk_message"](m)
+        self.assertFalse(state["get_user_afk"]("100","22"))
+
     async def test_confirmation(self):
         m=self.m
         m.content="حظر <@44>"
