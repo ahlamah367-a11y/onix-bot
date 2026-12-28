@@ -63,13 +63,49 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         m=self.m
         for k,v in [("deny_channels",["3"]),("allow_channels",["4"]),("deny_roles",["55"]),("allow_roles",["56"]),("enabled",False)]:
             self.assertFalse(permitted("lock",dict(rule("قفل"),**{k:v}),m.author,m.channel))
+    async def test_member_without_slash(self):
+        m=self.m
+        m.guild.owner_id=77
+        member=discord.Permissions(view_channel=True,send_messages=True)
+        m.author.guild_permissions=member
+        m.channel.permissions_for.side_effect=lambda user: member if user is m.author else discord.Permissions.all()
+        self.a.update({"100":[1,{"avatar":rule("افتار"),"balance":rule("رصيد")}]})
+        m.author.display_avatar.url="https://example.com/avatar.png"
+        m.guild.get_member.return_value.display_avatar.url="https://example.com/other.png"
+        for text in ("افتار","افتار <@44>","رصيد"):
+            m.content=text
+            self.assertTrue(await self.a.handle(m))
+            self.assertIn("embed",m.channel.send.await_args.kwargs)
+        for name in ("ping","stats","shop","daily","help"):
+            self.assertTrue(permitted(name,rule("كلمة"),m.author,m.channel))
+        for name in ("ban","kick","warn","clear","lock","mod","ticket-admin auto-setup"):
+            self.assertFalse(permitted(name,rule("كلمة"),m.author,m.channel))
+
+    async def test_public_restrictions_and_bot_embed(self):
+        m=self.m
+        m.content="افتار"
+        for k,v,expected in [("deny_channels",["3"],"الروم"),("allow_roles",["99"],"رتبك"),
+                             ("deny_roles",["55"],"رتبك"),("allow_channels",["9"],"الروم")]:
+            self.a.cooldowns={}
+            self.a.update({"100":[1,{"avatar":dict(rule("افتار"),**{k:v})}]})
+            await self.a.handle(m)
+            self.assertIn(expected,m.channel.send.await_args.args[0])
+            self.assertEqual(m.channel.send.await_args.kwargs["delete_after"],10)
+        self.a.cooldowns={}
+        self.a.update({"100":[2,{"avatar":rule("افتار")}]})
+        m.channel.permissions_for.side_effect=lambda user: discord.Permissions(send_messages=True) if user is m.guild.me else discord.Permissions.all()
+        await self.a.handle(m)
+        self.assertIn("Embed Links",m.channel.send.await_args.args[0])
+
     async def test_word(self):
         m=self.m
         for m.content in ("قفل الشات","لا قفل","تحذير الكل","تحذير <@44>"):
             self.assertFalse(await self.a.handle(m))
         m.content="قفل"
         m.channel.permissions_for.return_value=discord.Permissions.text()
-        self.assertFalse(await self.a.handle(m))
+        self.assertTrue(await self.a.handle(m))
+        m.channel.set_permissions.assert_not_awaited()
+        self.assertIn("صلاحية",m.channel.send.await_args.args[0])
         m.channel.permissions_for.return_value=discord.Permissions.all()
         self.assertTrue(await self.a.handle(m))
         m.channel.set_permissions.assert_awaited_once()
@@ -143,6 +179,8 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         m.author.display_avatar.url="https://example.com/image.png"
         await self.a.handle(m)
         await self.a.handle(m)
-        self.assertEqual(1,m.channel.send.await_count)
+        self.assertEqual(2,m.channel.send.await_count)
+        self.assertIn("مهلة",m.channel.send.await_args.args[0])
         self.a.last-=40
         self.assertFalse(await self.a.handle(m))
+

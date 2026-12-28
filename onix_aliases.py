@@ -12,6 +12,12 @@ import onix_dashboard as dashboard
 import onix_tickets
 
 DIRECT = {"afk","lock","unlock","warn","timeout","unmute","avatar","balance","stats","ping","serverinfo","userinfo"}
+# Only member-facing shortcuts may run without Use Application Commands.
+PUBLIC = {
+    "avatar","balance","ping","stats","serverinfo","userinfo","afk","daily","pay",
+    "shop","inventory","help","suggest","poll","menu:afk-list","menu:afk-status",
+    "menu:botinfo","menu:uptime","menu:channelinfo","menu:rolelist",
+}
 TEXT = DIRECT | {"ban","kick","clear"}
 
 def resolve(bot,name):
@@ -103,18 +109,27 @@ def parse(message, name, args):
         result["reason"]=reason
     return result
 
-def permitted(name,rule,member,channel):
+def blocked_reason(name,rule,member,channel):
     roles={str(r.id) for r in member.roles}
     cid=str(channel.id)
-    if not rule["enabled"] or cid in rule["deny_channels"] or roles.intersection(rule["deny_roles"]):
-        return False
-    if rule["allow_channels"] and cid not in rule["allow_channels"]:
-        return False
-    if rule["allow_roles"] and not roles.intersection(rule["allow_roles"]):
-        return False
-    perm=COMMANDS[name][3]
+    if not rule["enabled"]:
+        return "هذا الاختصار معطّل."
+    if cid in rule["deny_channels"] or (rule["allow_channels"] and cid not in rule["allow_channels"]):
+        return "هذا الاختصار غير متاح في هذا الروم."
+    if roles.intersection(rule["deny_roles"]) or (rule["allow_roles"] and not roles.intersection(rule["allow_roles"])):
+        return "إعدادات الاختصار لا تسمح لرتبك باستخدامه."
     permissions=channel.permissions_for(member)
-    return permissions.use_application_commands and permissions.send_messages and permissions.view_channel and (not perm or getattr(permissions,perm))
+    if not (permissions.send_messages and permissions.view_channel):
+        return "تحتاج صلاحية مشاهدة الروم وإرسال الرسائل."
+    perm=COMMANDS[name][3]
+    if perm and not getattr(permissions,perm):
+        return "تحتاج صلاحية "+perm+" لتنفيذ هذا الأمر."
+    if name not in PUBLIC and not permissions.use_application_commands:
+        return "هذا الاختصار يتطلب صلاحية استخدام أوامر التطبيقات في الروم."
+    return None
+
+def permitted(name,rule,member,channel):
+    return blocked_reason(name,rule,member,channel) is None
 
 class Reply:
     def __init__(self,channel):
@@ -241,6 +256,18 @@ class Aliases:
             return None,None
         return self.tables.get(gid,(0,{}))[1].get(word,(None,None))
 
+    async def explain(self,m,reason):
+        key=(m.guild.id,m.author.id,"notice")
+        now=time.monotonic()
+        if self.cooldowns.get(key,0)<=now:
+            self.cooldowns[key]=now+6
+            try:
+                await m.channel.send(f"{m.author.mention} {reason}",delete_after=10,
+                    allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                LOG.warning("Cannot send shortcut notice in channel %s",m.channel.id)
+        return True
+
     async def handle(self,m):
         if not self.tables or not m.guild or m.author.bot or m.webhook_id or not isinstance(m.channel,discord.TextChannel):
             return False
@@ -249,21 +276,30 @@ class Aliases:
             return False
         word=keyword(parts[0])
         name,rule=self.lookup(m.guild.id,word)
-        if not name or not permitted(name,rule,m.author,m.channel):
+        if not name:
             return False
         params=parse(m,name,parts[1] if len(parts)>1 else "")
         if params is None:
             return False
+        reason=blocked_reason(name,rule,m.author,m.channel)
+        if reason:
+            return await self.explain(m,reason)
+        bot_perms=m.channel.permissions_for(m.guild.me)
+        if not bot_perms.send_messages:
+            LOG.warning("ONIX lacks send_messages in channel %s",m.channel.id)
+            return True
+        if name in {"avatar","balance","afk","userinfo","stats","serverinfo"} and not bot_perms.embed_links:
+            return await self.explain(m,"البوت يحتاج صلاحية Embed Links لعرض النتيجة في هذا الروم.")
         context=SimpleNamespace(guild=m.guild,user=m.author,channel=m.channel,
             permissions=m.channel.permissions_for(m.author),response=Reply(m.channel),
             type=discord.InteractionType.component)
         cmd=resolve(self.bot,name)
         if not await dashboard.allowed(context,cmd):
-            return False
+            return await self.explain(m,"صلاحياتك لا تسمح بتنفيذ هذا الأمر.")
         key=(m.guild.id,m.author.id,name)
         now=time.monotonic()
         if self.cooldowns.get(key,0)>now:
-            return True
+            return await self.explain(m,"انتظر حتى تنتهي مهلة الاختصار.")
         self.cooldowns[key]=now+rule["cooldown"]
         try:
             if rule["delete"] and not m.attachments and m.channel.permissions_for(m.guild.me).manage_messages:
