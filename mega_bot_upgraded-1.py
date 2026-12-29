@@ -1,3 +1,4 @@
+import logging
 import os
 import json
 import asyncio
@@ -592,7 +593,7 @@ class GeneralButtonModal(discord.ui.Modal):
             button_image = urls[0]
 
         button_data = {
-            "id": str(random.randint(100000, 999999)),
+            "id": str(interaction.id),
             "name": self.button_name.value,
             "emoji": self.button_emoji.value or None,
             "style": self.button_style.value or "secondary",
@@ -613,12 +614,10 @@ class GeneralButtonModal(discord.ui.Modal):
             )
             return
 
-        panel_id = str(random.randint(100000000, 999999999))
+        panel_id = str(interaction.id)
         self.panel_data["id"] = panel_id
         self.panel_data["created_at"] = time.time()
 
-        general_panels.append(self.panel_data)
-        save_general_panels()
 
         view = GeneralPanelView(self.panel_data)
         panel_color = parse_hex_color(self.panel_data.get("color"), discord.Color.blurple())
@@ -631,9 +630,12 @@ class GeneralButtonModal(discord.ui.Modal):
         if self.panel_data.get("image"):
             embed.set_image(url=self.panel_data["image"])
 
-        await interaction.response.send_message("✅ تم إنشاء البانل بنجاح!", ephemeral=True)
-        await interaction.channel.send(embed=embed, view=view)
-        bot.add_view(view)
+        await interaction.response.defer(ephemeral=True)
+        message = await interaction.channel.send(embed=embed, view=view)
+        self.panel_data.update(guild_id=interaction.guild.id, channel_id=interaction.channel.id, message_id=message.id)
+        general_panels.append(self.panel_data)
+        save_general_panels()
+        await interaction.followup.send("✅ تم إنشاء البانل بنجاح!", ephemeral=True)
 
 
 class GeneralPanelModal(discord.ui.Modal):
@@ -2469,50 +2471,63 @@ async def ping(interaction: discord.Interaction):
     latency = round(bot.latency * 1000)
     await interaction.response.send_message(f"🏓 Pong! `{latency}ms`")
 
+def register_panel(view, record, *, legacy=False):
+    # Older dynamic panels and reviews have unique custom IDs but no message ID.
+    raw = record.get("message_id")
+    if raw is None and legacy:
+        bot.add_view(view)
+        return
+    message_id = int(raw)
+    if message_id <= 0:
+        raise ValueError("Invalid panel message ID")
+    bot.add_view(view, message_id=message_id)
+
+
+@bot.event
+async def setup_hook():
+    # Register once before gateway traffic, including interactions before READY.
+    bot.add_view(VerificationPanelView())
+    onix_tickets.register_ticket_views(bot)
+
+    for gid, records in applications_data.items():
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            try:
+                if record.get("status") == "pending":
+                    view = ApplicationControlView(int(record["user_id"]), int(record["id"]))
+                    register_panel(view, record, legacy=True)
+            except Exception:
+                logging.exception("Cannot restore application in guild %s", gid)
+
+    for item in persistent_panels:
+        try:
+            if item.get("type") == "application":
+                register_panel(ApplicationSelectView(item["guild_id"]), item)
+            elif item.get("type") == "reaction_role":
+                register_panel(ReactionRoleView(int(item["role_id"])), item)
+        except Exception:
+            logging.exception("Cannot restore application or role panel")
+
+    for item in general_panels:
+        try:
+            if "button_name" in item:
+                register_panel(LegacyGeneralPanelView(
+                    item["button_name"], item.get("button_emoji"),
+                    item["button_description"], item.get("color")
+                ), item)
+            elif item.get("id") and item.get("buttons"):
+                register_panel(GeneralPanelView(item), item, legacy=True)
+        except Exception:
+            logging.exception("Cannot restore general panel")
+
+
 @bot.event
 async def on_ready():
-    shortcuts.start()
     print(f"🤖 Bot Online: {bot.user}")
-
-    # إضافة Persistent Views الخاصة بالأزرار التي يجب أن تعمل بعد إعادة التشغيل
-    for gid, records in applications_data.items():
-        if isinstance(records, list):
-            for record in records:
-                if record.get("status") == "pending" and record.get("id") and record.get("user_id"):
-                    bot.add_view(ApplicationControlView(record["user_id"], record["id"]), message_id=record.get("message_id"))
+    shortcuts.start()
     if not getattr(bot, "giveaway_task", None) or bot.giveaway_task.done():
         bot.giveaway_task = asyncio.create_task(restore_draws())
-    bot.add_view(VerificationPanelView())
-
-    # استعادة البانلات المعتادة للتقديمات والتفاعل
-    for panel_item in persistent_panels:
-        try:
-            ptype = panel_item.get("type")
-            if ptype == "application":
-                bot.add_view(ApplicationSelectView(panel_item["guild_id"]), message_id=panel_item["message_id"])
-            elif ptype == "reaction_role":
-                bot.add_view(ReactionRoleView(panel_item["role_id"]), message_id=panel_item["message_id"])
-        except Exception as e:
-            print(f"Failed persistent view: {e}")
-
-    # استعادة البانلات العامة (القديمة والديناميكية)
-    for panel_item in general_panels:
-        try:
-            if isinstance(panel_item, dict):
-                if "button_name" in panel_item:
-                    bot.add_view(
-                        LegacyGeneralPanelView(
-                            panel_item["button_name"],
-                            panel_item["button_emoji"],
-                            panel_item["button_description"],
-                            panel_item.get("color")
-                        ),
-                        message_id=panel_item.get("message_id")
-                    )
-                elif "id" in panel_item and "buttons" in panel_item:
-                    bot.add_view(GeneralPanelView(panel_item))
-        except Exception as e:
-            print(f"Failed panel view restoration: {e}")
 
     # المزامنة مع سيرفرات الديسكورد
     if getattr(bot, "commands_synced", False):

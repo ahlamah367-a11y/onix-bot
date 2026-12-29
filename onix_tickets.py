@@ -3222,6 +3222,26 @@ async def close_inactive(guild):
             log.exception("Cannot archive ticket %s", cid)
 
 
+def register_ticket_views(bot):
+    bot.add_view(TicketButtons())
+    # Guild cache is empty in setup_hook. Ignore manual backup files.
+    for source in _root.glob("*.json"):
+        if not source.stem.isdecimal():
+            continue
+        token = _guild_id.set(int(source.stem))
+        try:
+            for panel_id, panel in db()["panels"].items():
+                try:
+                    if panel.get("message_id"):
+                        bot.add_view(TicketPanel(panel_id), message_id=int(panel["message_id"]))
+                except Exception:
+                    log.exception("Cannot restore panel %s in %s", panel_id, source.name)
+        except Exception:
+            log.exception("Cannot read ticket panels in %s", source.name)
+        finally:
+            _guild_id.reset(token)
+
+
 def install(bot):
     for command in (tickets, admin, ticket_log, panel_command):
         bot.tree.add_command(command)
@@ -3263,14 +3283,5 @@ def install(bot):
     async def restore_tickets():
         if getattr(bot, "_ticket_task", None) and not bot._ticket_task.done():
             return
-        bot.add_view(TicketButtons())
-        for guild in bot.guilds:
-            bind(guild)
-            try:
-                for panel_id, panel in db()["panels"].items():
-                    if panel.get("message_id"):
-                        bot.add_view(TicketPanel(panel_id), message_id=int(panel["message_id"]))
-            except Exception:
-                log.exception("Ticket panel restore failed for %s", guild.id)
         bot._ticket_task = asyncio.create_task(maintenance())
 
