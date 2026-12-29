@@ -86,6 +86,45 @@ def display(value):
     return str(getattr(value,"mention",value))[:85]
 
 
+EVIDENCE = {"evidence-time":"تايم", "evidence-warn":"تحذير", "evidence-ban":"باند", "evidence-kick":"طرد"}
+
+class EvidenceForm(discord.ui.Modal):
+    def __init__(self, i, cmd, image=None, guard=None, member=None, duration=None):
+        super().__init__(title="حفظ دليل • " + EVIDENCE[cmd.name], timeout=600)
+        self.owner, self.guild_id = i.user.id, i.guild.id
+        self.cmd, self.image, self.guard, self.member = cmd, image, guard, member
+        def add(text, item):
+            self.add_item(discord.ui.Label(text=text, component=item))
+            return item
+        if not member:
+            self.target = add("العضو", discord.ui.UserSelect(placeholder="اختر صاحب المخالفة"))
+        self.reason = add("سبب المخالفة", discord.ui.TextInput(style=discord.TextStyle.paragraph,max_length=1000))
+        self.duration = None
+        if cmd.name=="evidence-time":
+            self.duration = add("مدة التايم", discord.ui.TextInput(required=False, max_length=80, default=duration,placeholder="مثلاً ساعة"))
+        self.upload = add("استبدال الصورة المرفقة" if image else "صورة الدليل من المعرض", discord.ui.FileUpload(required=False,min_values=0,max_values=1))
+        self.link = add("أو رابط مباشر للصورة", discord.ui.TextInput(required=False,max_length=2048,placeholder="https://…"))
+
+    async def on_submit(self, i):
+        if (not i.guild or self.guild_id!=i.guild.id or self.owner!=i.user.id
+                or not await allowed(i,self.cmd) or (self.guard and not self.guard(i))):
+            return await i.response.send_message("تغيّرت الصلاحيات. أعد فتح الأمر.",ephemeral=True)
+        member = self.member or next(iter(self.target.values), None)
+        if not isinstance(member,discord.Member):
+            return await i.response.send_message("اختر عضوًا من السيرفر.",ephemeral=True)
+        args=dict(member=member,reason=self.reason.value.strip(),image=next(iter(self.upload.values),None),
+                  image_url=self.link.value.strip() or None)
+        if not args["reason"]:
+            return await i.response.send_message("اكتب سبب المخالفة.",ephemeral=True)
+        if not args["image"] and not args["image_url"]:
+            args["image"]=self.image
+        if self.duration:
+            args["duration"]=self.duration.value.strip() or "غير محدد"
+        await self.cmd.callback(i,**args)
+
+    async def on_error(self,i,error):
+        await report_error(i,error)
+
 class Fields(discord.ui.Modal):
     def __init__(self, view, fields):
         super().__init__(title="إدخال البيانات", timeout=600)
@@ -191,6 +230,15 @@ class Menu(discord.ui.View):
                 self.select("اختر الوظيفة",opts,self.action_selected)
             else:
                 e.description="لا تملك صلاحية استخدام وظائف هذا القسم."
+            if self.section in ("logs","mod"):
+                e.description="لحفظ دليل اختر نوع المخالفة، ثم اختر العضو وأرفق الصورة. حفظ الدليل لا ينفّذ العقوبة."
+                if self.section=="logs":
+                    e.description+="\nلتحديد الروم الخاص استخدم /evidence-setup."
+                    for name,label in EVIDENCE.items():
+                        if await allowed(i,self.reg.actions[name]):
+                            async def save(it,n=name):
+                                await self.action_selected(it,n)
+                            self.button("دليل "+label,save,discord.ButtonStyle.primary)
             if self.section=="tickets":
                 e.description="استخدم أوامر التذاكر داخل روم التذكرة حسب صلاحياتك."
                 for group in ("ticket","ticket-admin"):
@@ -213,6 +261,8 @@ class Menu(discord.ui.View):
         cmd=self.reg.actions[name]
         if not await allowed(i,cmd):
             return await i.response.send_message("لا تملك الصلاحية.",ephemeral=True)
+        if name in EVIDENCE:
+            return await i.response.send_modal(EvidenceForm(i,cmd,self.image))
         if name in ("shop-manage","shop","inventory"):
             return await cmd.callback(i,**({"image":self.image} if name=="shop-manage" else {}))
         if name in ("ticket-panel","ticket-log"):

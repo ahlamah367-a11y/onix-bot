@@ -68,6 +68,11 @@ async def launch(engine,i,name,word,message):
         for param in cmd.parameters:
             if param.type.name=="attachment":
                 values[param.name]=message.attachments[0]
+    if cmd.name in dashboard.EVIDENCE:
+        def guard(it):
+            current,rule=engine.lookup(it.guild.id,word)
+            return current==name and permitted(name,rule,it.user,it.channel)
+        return await i.response.send_modal(dashboard.EvidenceForm(i,cmd,values.get("image"),guard))
     if not any(p.type.name!="attachment" for p in cmd.parameters):
         return await cmd.callback(i,**values)
     view=ShortcutForm(i,engine.bot.onix_registry)

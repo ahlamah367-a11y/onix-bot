@@ -4,6 +4,8 @@ import re
 
 LOGS = ("message", "member", "mod", "command")
 FIELDS = {
+    "tickets": dict(key=str,title=str,description=str,channel=str,types=list,newType=str,role=str,mode=str,jpeg=str,url=str),
+    "evidence": {"channel":str},
     "welcome": {"enabled":bool, "channel":str, "message":str, "avatar":bool,
                 "show_user":bool, "show_count":bool, "color":str},
     "protection": {"anti_links":bool,"anti_invite":bool,"spam":bool,"limit":int,"window":int},
@@ -31,3 +33,31 @@ def validate_control(section, value, meta):
     if section=="poster" and value["jpeg"]:
         if len(value["jpeg"])>350000 or not base64.b64decode(value["jpeg"],validate=True).startswith(b"\xff\xd8\xff"):
             raise ValueError("صورة الترحيب غير صالحة")
+    if section=="evidence" and value["channel"] and value["channel"] not in meta["private"]:
+        raise ValueError("اختر روم دلائل خاصًا")
+    if section=="tickets":
+        key=value["key"]
+        panels=meta.get("panels",{})
+        if "tickets" not in meta["config"] or (key and key not in panels):
+            raise ValueError("حدّث بيانات التذاكر")
+        if value["channel"] not in meta["sendable"] or (key and panels[key]["channel"]!=value["channel"]):
+            raise ValueError("اختر روم نشر متاحًا")
+        if not 1<=len(value["title"].strip())<=256 or not 1<=len(value["description"].strip())<=4000:
+            raise ValueError("أدخل عنوان البانل ووصفه")
+        types=value["types"]
+        if any(type(k)!=str or k not in meta["ticketTypes"] for k in types) or len(set(types))!=len(types) or len(types)>24:
+            raise ValueError("راجع أنواع التذاكر")
+        if value["newType"]:
+            if types or not 1<=len(value["newType"].strip())<=100 or value["role"] not in meta["supportRoles"]:
+                raise ValueError("اكتب اسم النوع الجديد واختر رتبة الدعم")
+        elif not types and not key:
+            raise ValueError("اختر نوعًا أو أنشئ نوعًا جديدًا")
+        mode=value["mode"]
+        if mode not in ("keep","remove","url","upload") or (not key and mode=="keep"):
+            raise ValueError("اختر مصدر الصورة")
+        if mode=="url" and (len(value["url"])>2048 or not re.fullmatch(r"https://[^/\s?#]+/[^\s]+",value["url"])):
+            raise ValueError("أدخل رابط صورة مباشر يبدأ بـ https://")
+        if (mode!="upload" and value["jpeg"]) or (mode!="url" and value["url"]):
+            raise ValueError("اختر مصدر صورة واحدًا")
+        if mode=="upload" and (len(value["jpeg"])>1500000 or not base64.b64decode(value["jpeg"],validate=True).startswith(b"\xff\xd8\xff")):
+            raise ValueError("اختر صورة أصغر أو استخدم رابطًا")

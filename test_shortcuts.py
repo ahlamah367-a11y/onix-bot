@@ -131,8 +131,12 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
                 i.guild=self.m.guild
                 i.permissions=discord.Permissions.all()
                 i.response.send_message=AsyncMock()
+                i.response.send_modal=AsyncMock()
                 with patch.object(cmd,"_callback",AsyncMock()) as cb:
                     await launch(self.a,i,name,'اختبار',self.m)
+                    if name.startswith("menu:evidence-") and name!="menu:evidence-setup":
+                        self.assertIs(i.response.send_modal.await_args.args[0].cmd,cmd)
+                        continue
                     if not cb.called:
                         view=i.response.send_message.await_args.kwargs["view"]
                         self.assertIs(view.cmd,cmd)

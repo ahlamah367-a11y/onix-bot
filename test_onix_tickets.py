@@ -297,3 +297,37 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         del t.db()["tickets"]["ticket_1"]
         await form.on_submit(self.i)
         self.assertIn("لم يعد", self.i.response.send_message.await_args.args[0])
+
+    async def test_photo_and_web_publish(self):
+        import io,base64
+        from PIL import Image
+        menu=await self.admin_menu()
+        dialog=t.PanelPhoto(menu)
+        self.assertEqual(len(dialog.to_components()),2)
+        dialog.link._value="https://example.com/image.jpg"
+        await dialog.on_submit(self.i)
+        self.assertEqual(menu.url,dialog.link.value)
+        self.role.managed=False
+        self.guild.me.id=123
+        ch=self.channel
+        ch.send.return_value=MagicMock(id=42,attachments=[MagicMock(url="https://example.com/a.jpg")])
+        buf=io.BytesIO()
+        Image.new("RGB",(300,100)).save(buf,"JPEG")
+        value=dict(key="",channel="99",types=[],title="الدعم",description="اختر",mode="upload",
+            jpeg=base64.b64encode(buf.getvalue()).decode(),newType="help",role="10",url="")
+        await t.publish_web_panel(self.guild,value,"abc")
+        self.assertEqual(ch.send.await_args.kwargs["embed"].image.url,"attachment://panel.jpg")
+        self.assertEqual(t.db()["tickets"]["ticket_1"]["staff_roles"],[10])
+        msg=MagicMock(id=42,embeds=[ch.send.await_args.kwargs["embed"]])
+        msg.edit=AsyncMock(return_value=msg)
+        ch.fetch_message=AsyncMock(return_value=msg)
+        value.update(key="panel_abc",mode="url",url=menu.url,jpeg="",newType="",types=["ticket_1"])
+        await t.publish_web_panel(self.guild,value,"def")
+        self.assertEqual(msg.edit.await_args.kwargs["embed"].image.url,menu.url)
+        self.assertEqual(msg.edit.await_args.kwargs["attachments"],[])
+        self.assertEqual(t.db()["panels"]["panel_abc"]["message_id"],42)
+        self.assertEqual(ch.send.await_count,1)
+        msg.edit.side_effect=RuntimeError()
+        with self.assertRaises(RuntimeError):
+            await t.publish_web_panel(self.guild,dict(value,title="changed"),"ghi")
+        self.assertEqual(t.db()["panels"]["panel_abc"]["title"],"الدعم")

@@ -2949,52 +2949,62 @@ def evidence_channel(guild):
     cid=mega_setting(guild.id,"evidence_channel_id")
     return guild.get_channel(cid) if cid else None
 
-async def send_admin_evidence(interaction, action_name, member, reason, image=None, duration=None):
+async def send_admin_evidence(interaction, action_name, member, reason, image=None, duration=None, image_url=None):
     channel=evidence_channel(interaction.guild)
+    reply=interaction.response.send_message
     if not channel or channel.permissions_for(interaction.guild.default_role).view_channel:
-        await interaction.response.send_message("❌ لم يتم إعداد روم دلائل الإدارة. استخدم `/logs` أولًا.", ephemeral=True)
-        return
-    extra = f"\n⏱️ **مدة التايم:** {duration}" if duration else ""
-    e=mega_embed(
-        f"📁 دليل إداري — {action_name}",
-        f"👤 **العضو:** {member.mention} (`{member.id}`)\n"
-        f"👮 **الإداري:** {interaction.user.mention} (`{interaction.user.id}`)\n"
-        f"📝 **السبب:** {reason}{extra}",
-        discord.Color.red()
-    )
+        return await reply("حدّد روم دلائل خاص من الموقع أو عبر /logs ثم تحديد روم دلائل الإدارة.", ephemeral=True)
+    if not reason.strip() or len(reason)>1000 or len(duration or "")>80:
+        return await reply("اكتب سببًا حتى 1000 حرف ومدة حتى 80 حرفًا.",ephemeral=True)
+    if image and image_url:
+        return await reply("اختر ملفًا أو رابطًا فقط.",ephemeral=True)
+    if image_url and (len(image_url)>2048 or not re.fullmatch(r"https?://[^/\s?#]+/[^\s]+",image_url)):
+        return await reply("أدخل رابط صورة مباشر.",ephemeral=True)
+    if image and (image.content_type not in onix_tickets.IMAGE_TYPES or image.size>interaction.guild.filesize_limit):
+        return await reply("اختر صورة PNG أو JPG أو GIF أو WebP ضمن حد السيرفر.",ephemeral=True)
+    await interaction.response.defer(ephemeral=True,thinking=True)
+    e=mega_embed("📁 دليل إداري • "+action_name,color=discord.Color.blurple())
     e.set_thumbnail(url=member.display_avatar.url)
-    e.set_footer(text=f"ONIX • {action_name}")
-    if image:
-        if image.content_type and not image.content_type.startswith("image/"):
-            await interaction.response.send_message("❌ الملف المرفق لازم يكون صورة.", ephemeral=True)
-            return
-        filename = "evidence." + image.filename.rsplit(".",1)[-1].lower()
-        file = await image.to_file(filename=filename)
-        e.set_image(url="attachment://"+filename)
-        await channel.send(embed=e,file=file)
-    else:
-        await channel.send(embed=e)
-    await interaction.response.send_message(embed=mega_embed("✅ تم حفظ الدليل",f"تم إرسال دليل **{action_name}** إلى {channel.mention}.",discord.Color.green()), ephemeral=True)
+    e.add_field(name="العضو",value=f"{member.mention}\n`{member.id}`")
+    e.add_field(name="الإداري",value=f"{interaction.user.mention}\n`{interaction.user.id}`")
+    if duration:
+        e.add_field(name="المدة",value=duration)
+    e.add_field(name="السبب",value=reason.strip(),inline=False)
+    e.set_footer(text="ONIX • توثيق فقط")
+    kwargs={}
+    try:
+        if image:
+            filename="evidence."+onix_tickets.IMAGE_TYPES[image.content_type]
+            kwargs["file"]=await image.to_file(filename=filename)
+            image_url="attachment://"+filename
+        if image_url:
+            e.set_image(url=image_url)
+        if channel.permissions_for(interaction.guild.default_role).view_channel or evidence_channel(interaction.guild)!=channel:
+            return await interaction.followup.send("تغير روم الدلائل، أعد المحاولة.",ephemeral=True)
+        sent=await channel.send(embed=e,allowed_mentions=discord.AllowedMentions.none(),**kwargs)
+    except discord.HTTPException:
+        return await interaction.followup.send("تعذّر حفظ الدليل. راجع الصورة وصلاحيات إرسال الملفات في روم الدلائل.",ephemeral=True)
+    await interaction.followup.send(f"تم حفظ [الدليل]({sent.jump_url}) في {channel.mention} دون تنفيذ عقوبة.",ephemeral=True)
 
 @bot.tree.command(name="evidence-time", description="حفظ دليل تايم على عضو")
 @app_commands.checks.has_permissions(moderate_members=True)
-async def evidence_time(interaction: discord.Interaction, member: discord.Member, reason: str, duration: str="غير محدد", image: discord.Attachment=None):
-    await send_admin_evidence(interaction,"TIME / تايم",member,reason,image,duration)
+async def evidence_time(interaction: discord.Interaction, member: discord.Member, reason: str, duration: str="غير محدد", image: discord.Attachment=None, image_url: str=None):
+    await send_admin_evidence(interaction,"TIME / تايم",member,reason,image,duration,image_url=image_url)
 
 @bot.tree.command(name="evidence-warn", description="حفظ دليل تحذير على عضو")
 @app_commands.checks.has_permissions(manage_messages=True)
-async def evidence_warn(interaction: discord.Interaction, member: discord.Member, reason: str, image: discord.Attachment=None):
-    await send_admin_evidence(interaction,"WARN / تحذير",member,reason,image)
+async def evidence_warn(interaction: discord.Interaction, member: discord.Member, reason: str, image: discord.Attachment=None, image_url: str=None):
+    await send_admin_evidence(interaction,"WARN / تحذير",member,reason,image,image_url=image_url)
 
 @bot.tree.command(name="evidence-ban", description="حفظ دليل باند على عضو")
 @app_commands.checks.has_permissions(ban_members=True)
-async def evidence_ban(interaction: discord.Interaction, member: discord.Member, reason: str, image: discord.Attachment=None):
-    await send_admin_evidence(interaction,"BAN / باند",member,reason,image)
+async def evidence_ban(interaction: discord.Interaction, member: discord.Member, reason: str, image: discord.Attachment=None, image_url: str=None):
+    await send_admin_evidence(interaction,"BAN / باند",member,reason,image,image_url=image_url)
 
 @bot.tree.command(name="evidence-kick", description="حفظ دليل كيك على عضو")
 @app_commands.checks.has_permissions(kick_members=True)
-async def evidence_kick(interaction: discord.Interaction, member: discord.Member, reason: str, image: discord.Attachment=None):
-    await send_admin_evidence(interaction,"KICK / كيك",member,reason,image)
+async def evidence_kick(interaction: discord.Interaction, member: discord.Member, reason: str, image: discord.Attachment=None, image_url: str=None):
+    await send_admin_evidence(interaction,"KICK / كيك",member,reason,image,image_url=image_url)
 
 
 

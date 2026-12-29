@@ -1,5 +1,7 @@
 """Guild-scoped dashboard settings. Reuse the bot's authenticated sync request."""
 import base64
+import hashlib
+import asyncio
 import io
 import logging
 import time
@@ -15,6 +17,7 @@ class Control:
         self.r=runtime
         self.cache={}
         self.receipts={}
+        self.running={}
 
     def snapshot(self,guild,force=False):
         gid=str(guild.id)
@@ -48,6 +51,7 @@ class Control:
                 limit=settings.get("spam_limit",5),window=settings.get("spam_window",8)),
             logs={k:str(settings.get(f"log_{k}_channel_id") or "") for k in LOGS},
             poster=dict(active=bool(welcome.get("file_ext")),version=welcome.get("poster_version","")))
+        config["evidence"]={"channel":str(settings.get("evidence_channel_id") or "")}
         result=dict(config=config,private=private,sendable=sendable,members=guild.member_count,
                     admins=[role.name for role in guild.roles if role.permissions.administrator][:40],
                     public=sum(c.permissions_for(guild.default_role).view_channel for c in guild.text_channels),
@@ -57,6 +61,12 @@ class Control:
         try:
             db=tickets.db()
             stats=db["stats"]
+            result["panels"]={k:dict(title=v["title"],description=v["description"],channel=str(v["channel"]),
+                message=str(v["message_id"]),types=v["tickets"][:],image=bool(v.get("image")),
+                revision=v.get("revision","")) for k,v in db["panels"].items() if v.get("message_id")}
+            result["ticketTypes"]={k:v["name"] for k,v in db["tickets"].items()}
+            result["supportRoles"]=[str(role.id) for role in guild.roles if not role.is_default() and not role.managed]
+            config["tickets"]=hashlib.sha256(json.dumps([result["panels"],result["ticketTypes"]],sort_keys=True).encode()).hexdigest()
             result["tickets"]=dict(open=sum(not t.get("closed") for t in db["open_tickets"].values()),
                 closed=stats.get("total_closed",0),panels=len(db["panels"]),types=len(db["tickets"]))
             staff=[]
@@ -80,7 +90,7 @@ class Control:
 
     def apply(self,guild,job):
         gid=str(guild.id)
-        if not job or self.receipts.get(gid,{}).get("id")==job.get("id"):
+        if gid in self.running or not job or self.receipts.get(gid,{}).get("id")==job.get("id"):
             return
         try:
             section=job["section"]
@@ -89,6 +99,9 @@ class Control:
             validate_control(section,value,meta)
             if job["before"]!=meta["config"][section]:
                 raise ValueError("تم تعديل الإعداد من ديسكورد")
+            if section=="tickets":
+                self.running[gid]=asyncio.create_task(self.publish(guild,job))
+                return
             self.write(guild,section,value,job["id"])
             ok=True
         except Exception as exc:
@@ -100,6 +113,9 @@ class Control:
     def write(self,guild,section,value,job_id):
         gid=str(guild.id)
         r=self.r
+        if section=="evidence":
+            r["mega_set_settings"](guild.id,evidence_channel_id=int(value["channel"] or 0) or None)
+            return
         if section=="logs":
             r["mega_set_settings"](guild.id,**{f"log_{k}_channel_id":int(v) if v else None for k,v in value.items()})
             return
@@ -132,3 +148,23 @@ class Control:
                 updated["channel_id"]=int(updated.pop("channel") or 0)
         r["save_json"](path,{**config,gid:updated})
         config[gid]=updated
+
+    async def publish(self,guild,job):
+        gid=str(guild.id)
+        tickets=self.r["onix_tickets"]
+        token=tickets._guild_id.set(guild.id)
+        ok=False
+        try:
+            meta=self.snapshot(guild,True)
+            validate_control("tickets",job["value"],meta)
+            if job["before"]!=meta["config"]["tickets"]:
+                raise ValueError("stale panel")
+            await tickets.publish_web_panel(guild,job["value"],job["id"])
+            ok=True
+        except Exception:
+            log.exception("Ticket panel change failed for %s",gid)
+        finally:
+            tickets._guild_id.reset(token)
+            self.running.pop(gid,None)
+            self.cache.pop(gid,None)
+            self.receipts[gid]={"id":job["id"],"ok":ok}

@@ -693,6 +693,57 @@ class PanelForm(GuildModal):
                                  panel_image=m.image, image_url=m.url, support_role=m.role, category=m.category)
 
 
+class PanelPhoto(GuildModal):
+    def __init__(self, menu, key=None):
+        super().__init__(title="تغيير صورة البانل" if key else "صورة البانل الجديد", timeout=600)
+        self.menu, self.key = menu, key
+        self.original = db()["panels"][key].get("message_id") if key else None
+        self.file = discord.ui.FileUpload(required=False, min_values=0, max_values=1)
+        self.link = discord.ui.TextInput(required=False, max_length=2048, placeholder="https://…")
+        self.add_item(discord.ui.Label(text="اختر صورة من المعرض", component=self.file))
+        self.add_item(discord.ui.Label(text="أو الصق رابط صورة مباشر", component=self.link))
+
+    async def on_submit(self, i):
+        if not await self.menu.interaction_check(i):
+            return
+        photo = next(iter(self.file.values), None)
+        url = self.link.value.strip() or None
+        if bool(photo) == bool(url):
+            return await i.response.send_message("اختر صورة واحدة من المعرض أو أدخل رابطًا فقط.", ephemeral=True)
+        if photo and (photo.content_type not in IMAGE_TYPES or photo.size > i.guild.filesize_limit):
+            return await i.response.send_message("اختر PNG أو JPG أو GIF أو WebP ضمن حد السيرفر.", ephemeral=True)
+        if url and not re.fullmatch(r"https?://[^/\s?#]+/[^\s]+", url):
+            return await i.response.send_message("تأكد من رابط الصورة المباشر.", ephemeral=True)
+        if not self.key:
+            self.menu.image, self.menu.url = photo, url
+            return await i.response.edit_message(embed=self.menu.summary(), view=self.menu)
+        panel = db()["panels"].get(self.key)
+        if not panel or panel.get("message_id") != self.original:
+            return await i.response.send_message("تغيّر البانل، أعد الاختيار.", ephemeral=True)
+        await i.response.defer(ephemeral=True, thinking=True)
+        channel = i.guild.get_channel(panel["channel"])
+        if not channel:
+            return await i.followup.send("لم أجد روم البانل.", ephemeral=True)
+        try:
+            msg = await channel.fetch_message(self.original)
+            embed = msg.embeds[0].copy() if msg.embeds else discord.Embed(title=panel["title"],description=panel["description"])
+            files = []
+            if photo:
+                filename = "panel." + IMAGE_TYPES[photo.content_type]
+                files.append(await photo.to_file(filename=filename))
+                url = "attachment://" + filename
+            embed.set_image(url=url)
+            if db()["panels"].get(self.key) is not panel:
+                return await i.followup.send("تغير البانل، أعد الاختيار.", ephemeral=True)
+            result = await msg.edit(embed=embed, attachments=files)
+        except discord.HTTPException:
+            return await i.followup.send("تعذّر تحديث الصورة. تأكد من صلاحيات الروم ووجود رسالة البانل.", ephemeral=True)
+        panel["image"] = result.attachments[0].url if photo and result.attachments else url
+        panel["revision"] = str(i.id)
+        save_database()
+        await i.followup.send(f"تم تغيير الصورة في [نفس البانل]({result.jump_url}).", ephemeral=True)
+
+
 class PanelMenu(GuildView):
     def __init__(self, interaction, image, url, role, category, name_format):
         super().__init__(timeout=600)
@@ -714,8 +765,36 @@ class PanelMenu(GuildView):
             return await interaction.response.send_modal(PanelForm(self, action))
         await self.pick(interaction, action)
 
+    def summary(self):
+        e = make_embed("🎫 إدارة التذاكر والبانلات",
+                       "للنشر هنا اختر صورة إذا حبيت، ثم اضغط «إنشاء سريع».\nلتعديل بانل منشور اضغط «تغيير صورة بانل» واختر البانل.")
+        if self.image or self.url:
+            e.set_image(url=self.image.url if self.image else self.url)
+            e.set_footer(text="معاينة صورة البانل الجديد")
+        return e
+
+    @discord.ui.button(label="إنشاء سريع", style=discord.ButtonStyle.success, row=1)
+    async def quick(self, i, button):
+        await i.response.send_modal(PanelForm(self, "quick"))
+
+    @discord.ui.button(label="صورة من المعرض أو رابط", style=discord.ButtonStyle.primary, row=1)
+    async def picture(self, i, button):
+        await i.response.send_modal(PanelPhoto(self))
+
+    @discord.ui.button(label="تغيير صورة بانل", row=2)
+    async def replace_picture(self, i, button):
+        await self.pick(i, "photo")
+
+    @discord.ui.button(label="إعدادات التكت", row=2)
+    async def settings(self, i, button):
+        await self.pick(i, "type-settings")
+
+    @discord.ui.button(label="لوقات التكت", row=2)
+    async def logs(self, i, button):
+        await ticket_log.callback(i)
+
     async def pick(self, interaction, action, panel_id=None, page=0, edit=False):
-        is_panel = action in ("panels", "extend", "link", "unlink", "contents", "drop") and not panel_id
+        is_panel = action in ("photo", "panels", "extend", "link", "unlink", "contents", "drop") and not panel_id
         data = db()["panels" if is_panel else "tickets"]
         if panel_id:
             panel = db()["panels"].get(panel_id)
@@ -731,7 +810,7 @@ class PanelMenu(GuildView):
         items = list(data.items())[page*size:(page+1)*size]
         view = GuildView(timeout=600)
         view.interaction_check = self.interaction_check
-        embed = make_embed(PANEL_OPS[action], f"صفحة {page + 1} من {pages}")
+        embed = make_embed("تغيير صورة بانل" if action=="photo" else PANEL_OPS[action], f"صفحة {page + 1} من {pages}")
         if listing:
             for key, item in items:
                 text = item.get("description", "")[:350] or "—"
@@ -747,6 +826,8 @@ class PanelMenu(GuildView):
                 key = select.values[0]
                 if key not in db()["panels" if is_panel else "tickets"]:
                     return await i.response.send_message("الخيار لم يعد موجوداً.", ephemeral=True)
+                if action == "photo":
+                    return await i.response.send_modal(PanelPhoto(self, key))
                 if action in ("link", "unlink"):
                     if not panel_id:
                         return await self.pick(i, action, key, edit=True)
@@ -819,9 +900,7 @@ async def panel_command(interaction: discord.Interaction, image: discord.Attachm
     if image_url and (len(image_url) > 2048 or not re.fullmatch(r"https?://[^/\s?#]+/[^\s]+", image_url)):
         return await interaction.response.send_message("أدخل رابط صورة مباشر يبدأ بـ https://", ephemeral=True)
     menu = PanelMenu(interaction, image, image_url, support_role, category, name_format)
-    embed = make_embed("🎫 إدارة التذاكر والبانلات",
-                       "اختر العملية من القائمة. البانلات الجديدة تُنشر في هذا الروم.\n"
-                       "لإضافة صورة للبانل الجديد اختر image أو image_url عند كتابة الأمر.")
+    embed = menu.summary()
     await interaction.response.send_message(embed=embed, view=menu, ephemeral=True)
 
 
@@ -3285,3 +3364,85 @@ def install(bot):
             return
         bot._ticket_task = asyncio.create_task(maintenance())
 
+
+
+async def publish_web_panel(guild, value, job_id):
+    """Render a pending panel without committing it before Discord accepts it."""
+    import base64
+    from PIL import Image
+    if _guild_id.get()!=guild.id:
+        raise ValueError("Wrong guild")
+    data=db()
+    channel=guild.get_channel(int(value["channel"]))
+    key=value["key"] or "panel_"+job_id
+    original=data["panels"].get(key)
+    if original and original.get("revision")==job_id:
+        return
+    if value["key"] and (not original or original["channel"]!=channel.id):
+        raise ValueError("Panel unavailable")
+    old=dict(original or {})
+    msg=await channel.fetch_message(old["message_id"]) if original else None
+    if data["panels"].get(key)!= (old if original else None):
+        raise ValueError("Panel changed")
+    panel=dict(old or dict(channel=channel.id,created_by=guild.me.id,created_at=str(datetime.now())),
+               title=value["title"].strip(),description=value["description"].strip(),
+               tickets=value["types"][:],revision=job_id)
+    embed=discord.Embed(title=panel["title"],description=panel["description"],color=discord.Color.blue())
+    kwargs={}
+    mode=value["mode"]
+    if mode=="keep":
+        if msg.embeds and msg.embeds[0].image.url:
+            embed.set_image(url=msg.embeds[0].image.url)
+        elif old.get("image"):
+            embed.set_image(url=old["image"])
+    else:
+        panel["image"]=value["url"] or None
+        if msg:
+            kwargs["attachments"]=[]
+        if mode=="url":
+            embed.set_image(url=value["url"])
+        if mode=="upload":
+            if not channel.permissions_for(guild.me).attach_files:
+                raise ValueError("Cannot attach files")
+            buf=io.BytesIO()
+            with Image.open(io.BytesIO(base64.b64decode(value["jpeg"],validate=True)),formats=["JPEG"]) as pic:
+                if max(pic.size)>1920:
+                    raise ValueError("Image too large")
+                pic.save(buf,"JPEG",quality=92)
+            buf.seek(0)
+            upload=discord.File(buf,filename="panel.jpg")
+            if msg:
+                kwargs["attachments"]=[upload]
+            else:
+                kwargs["file"]=upload
+            embed.set_image(url="attachment://panel.jpg")
+    new_type=None
+    if value["newType"]:
+        role=guild.get_role(int(value["role"]))
+        if not role or role.is_default() or role.managed:
+            raise ValueError("Select a support role")
+        tid=create_ticket_id()
+        new_type=default_ticket()
+        new_type.update(name=value["newType"].strip(),staff_roles=[role.id],
+            open_category=data["auto_setup"].get("open_category"),close_category=data["auto_setup"].get("close_category"))
+        panel["tickets"]=[tid]
+        data["tickets"][tid]=new_type
+    data["panels"][key]=panel
+    try:
+        view=TicketPanel(key)
+    finally:
+        if original:
+            data["panels"][key]=original
+        else:
+            del data["panels"][key]
+        if new_type:
+            del data["tickets"][tid]
+    send=msg.edit if msg else channel.send
+    sent=await send(embed=embed,view=view,allowed_mentions=discord.AllowedMentions.none(),**kwargs)
+    panel["message_id"]=sent.id
+    if mode=="upload" and sent.attachments:
+        panel["image"]=sent.attachments[0].url
+    if new_type:
+        data["tickets"][tid]=new_type
+    data["panels"][key]=panel
+    save_database()

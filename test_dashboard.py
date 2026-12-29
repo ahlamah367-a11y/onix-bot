@@ -60,6 +60,10 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
                     continue
                 with self.subTest(command=cmd.name):
                     await menu.action_selected(i,cmd.name)
+                    if cmd.name in ui.EVIDENCE:
+                        modal=i.response.send_modal.await_args.args[0]
+                        self.assertLessEqual(len(modal.to_components()),5)
+                        continue
                     validate(menu)
                     menus,fields=menu.parts()
                     if fields:
@@ -233,3 +237,27 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         await menu.draw(i,True)
         self.assertIn("صلاحيات", i.response.send_message.await_args.kwargs["embed"].description)
 
+
+    async def test_evidence_from_gallery(self):
+        i=self.i
+        ch=MagicMock(id=22)
+        ch.permissions_for.return_value.view_channel=False
+        ch.send=AsyncMock()
+        i.guild.get_channel.return_value=ch
+        self.modules["mega_set_settings"](42,evidence_channel_id=22)
+        menu=ui.Menu(i,self.reg,"logs")
+        await menu.draw(i,True)
+        self.assertEqual(len(menu.to_components()[-1]["components"]),5)
+        await menu.action_selected(i,"evidence-ban")
+        form=i.response.send_modal.await_args.args[0]
+        member=MagicMock(spec=discord.Member,id=55)
+        member.display_avatar.url="https://example.com/a.jpg"
+        form.target._values=[member]
+        form.reason._value="دليل"
+        i.guild.filesize_limit=100000
+        form.upload._values=[MagicMock(size=123,content_type="image/png",to_file=AsyncMock())]
+        await form.on_submit(i)
+        self.assertEqual(ch.send.await_args.kwargs["embed"].image.url,"attachment://evidence.png")
+        ch.permissions_for.return_value.view_channel=True
+        await form.on_submit(i)
+        self.assertEqual(ch.send.await_count,1)
