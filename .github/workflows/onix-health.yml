@@ -1,0 +1,16 @@
+name: ONIX Discord readiness
+on:
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Discord gateway connection
+        run: |
+          curl --fail --silent --show-error --max-time 60 --retry 2 --retry-delay 10 --retry-max-time 100 \
+            https://onix-bot-m89x.onrender.com/health -o status.json
+          python3 -c 'import json; assert json.load(open("status.json"))["discord_ready"] is True'
