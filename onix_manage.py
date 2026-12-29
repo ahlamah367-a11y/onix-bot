@@ -46,6 +46,16 @@ def manifest(r,guild,db,result):
         actions[key]=dict(position=len(actions),group=group,title=title,fields=fields)
         if records is not None:
             actions[key]["records"]=records
+    general=r["general_settings"](guild.id)
+    verification=r["get_verification_config"]().get(gid,{})
+    reserved={str(verification.get(k)) for k in ("verified_role_id","unverified_role_id")}
+    result["joinRoles"]=[str(role.id) for role in guild.roles if str(role.id) not in reserved and r["ordinary_role"](role)]
+    result["afterVerify"]=bool(verification.get("unverified_role_id"))
+    result["canAssign"]=bool(guild.me.guild_permissions.manage_roles)
+    add("basics","الإعدادات العامة","حفظ الإعدادات العامة",[
+        field("language","لغة إشعارات الدخول والتذاكر","select",True,{"ar":"العربية","en":"English"}),
+        field("color","لون الرسائل",limit=7),field("people","رتب المستخدمين","roles",False),
+        field("bots","رتب البوتات","roles",False)],{"":general})
     types=result["ticketTypes"]
     type_fields=[field("name","اسم النوع",limit=100),field("description","وصف القائمة",limit=100),
         field("emoji","الرمز",limit=80),field("welcome_message","النص داخل التذكرة","long"),
@@ -316,6 +326,22 @@ async def run(r,guild,job,meta):
         con.execute("CREATE TABLE IF NOT EXISTS web_runs (token TEXT PRIMARY KEY, guild TEXT, actor TEXT, action TEXT, created INTEGER)")
         if not con.execute("INSERT OR IGNORE INTO web_runs VALUES(?,?,?,?,?)",(job["id"],str(guild.id),str(actor.id),name,int(time.time()))).rowcount:
             raise Refused("تم استلام الطلب مسبقًا، راجع النتيجة قبل التكرار")
+    if name=="basics":
+        if not re.fullmatch(r"#[a-fA-F0-9]{6}",a["color"]):
+            raise Refused("لون غير صالح")
+        people,bots=(list(dict.fromkeys(a.get(k,[]))) for k in ("people","bots"))
+        previous=spec["records"][""]
+        if not meta["canAssign"] and (people or bots) and (people!=previous["people"] or bots!=previous["bots"]):
+            raise Refused("يحتاج البوت صلاحية إدارة الرتب")
+        for rid in people+bots:
+            role=guild.get_role(int(rid))
+            if rid not in meta["joinRoles"] or not r["ordinary_role"](role) or not r["role_allowed"](i,role):
+                raise Refused("اختر رتبًا عادية أدنى من رتبتك ورتبة أونكس")
+        config=r["load_json"](r["CONFIG_FILE"],{})
+        config.setdefault(str(guild.id),{}).update(autoroles=list(map(int,people)),bot_autoroles=list(map(int,bots)),
+            autorole_id=int(people[0]) if people else None,embed_color=a["color"],language=a["language"])
+        r["save_json"](r["CONFIG_FILE"],config)
+        return "تم حفظ الإعدادات العامة"
     if name in ("type","copy","ticketLogs"):
         return await edit_type(i,name,a)
     if name in ("product","dropProduct","order"):
@@ -348,7 +374,7 @@ async def run(r,guild,job,meta):
             buttons.append(dict(id=str(n),name=label,title=label,description=text,style="primary"))
         panel=dict(id=job["id"],guild_id=guild.id,channel_id=channel.id,title=a["title"],description=a["description"],
             color=a.get("color"),image=a.get("image"),buttons=buttons,created_at=time.time())
-        embed=discord.Embed(title=a["title"],description=a["description"],color=r["parse_hex_color"](a.get("color"),discord.Color.blurple()))
+        embed=discord.Embed(title=a["title"],description=a["description"],color=r["parse_hex_color"](a.get("color"),r["brand_color"](guild.id)))
         if a.get("image"): embed.set_image(url=a["image"])
         msg=await image_target(channel,a).send(embed=embed,view=r["GeneralPanelView"](panel))
         panel["message_id"]=msg.id

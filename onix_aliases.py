@@ -83,7 +83,10 @@ from alias_rules import COMMANDS, keyword, validate
 LOG = logging.getLogger(__name__)
 
 def metadata(guild, applied):
-    return dict(name=guild.name,applied=applied,
+    def asset(key,size):
+        value=getattr(guild,key,None)
+        return str(value.with_size(size)) if isinstance(value,discord.Asset) else None
+    return dict(name=guild.name,applied=applied,icon=asset("icon",128),banner=asset("banner",512),
         roles={str(r.id):r.name for r in guild.roles if r.id!=guild.id},
         channels={str(c.id):c.name for c in guild.text_channels})
 

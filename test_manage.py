@@ -104,3 +104,26 @@ class Management(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.r["filter_settings"](42)["minutes"],2)
         result=await self.execute("channelinfo",dict(_room="1"))
         self.assertIn("ID",result)
+
+    async def test_general_settings_and_role_scope(self):
+        role=self.g.roles[0]
+        role.permissions=discord.Permissions.none()
+        role.guild=self.g
+        role.__lt__.return_value=True
+        self.g.me.guild_permissions=discord.Permissions.all()
+        prefs=dict(language="en",color="#ffbb22",people=["2"],bots=[])
+        await self.execute("basics",prefs)
+        self.assertEqual(self.r["general_settings"](42),prefs)
+        self.assertEqual(self.r["general_settings"](43)["people"],[])
+        member=MagicMock(guild=self.g,roles=[],bot=True,add_roles=AsyncMock())
+        await self.r["assign_join_roles"](member)
+        member.add_roles.assert_not_awaited()
+        member.bot=False
+        await self.r["assign_join_roles"](member)
+        member.add_roles.assert_awaited_once()
+        role.permissions.administrator=True
+        self.ctl.cache.clear()
+        await self.execute("basics",dict(prefs,bots=["2"]),False)
+        await self.r["assign_join_roles"](member)
+        member.add_roles.assert_awaited_once()
+        self.assertEqual(self.r["general_settings"](42),prefs)

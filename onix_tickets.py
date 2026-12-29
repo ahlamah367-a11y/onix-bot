@@ -19,6 +19,12 @@ _stores = {}
 _root = Path(os.getenv("ONIX_TICKET_DIR", "ticket_data"))
 
 
+def preferences(gid):
+    return {"color":"#51f3d0","language":"ar"}
+
+def panel_color():
+    return discord.Color(int(preferences(_guild_id.get())["color"][1:],16))
+
 def bind(guild):
     if guild is None:
         return False
@@ -906,7 +912,7 @@ async def panel_command(interaction: discord.Interaction, image: discord.Attachm
 
 async def publish_panel(interaction, panel_id, attachment=None):
     panel = db()["panels"][panel_id]
-    embed = discord.Embed(title=panel["title"], description=panel["description"], color=discord.Color.blue())
+    embed = discord.Embed(title=panel["title"], description=panel["description"], color=panel_color())
     kwargs = {}
     if attachment:
         filename = "panel." + IMAGE_TYPES[attachment.content_type]
@@ -1376,7 +1382,7 @@ class TicketSelect(discord.ui.Select):
         )
 
         super().__init__(
-            placeholder="🎫 اختر نوع التذكرة",
+            placeholder="🎫 Choose a ticket type" if preferences(_guild_id.get())["language"]=="en" else "🎫 اختر نوع التذكرة",
             options=options,
             custom_id=f"ticket_select_{panel_id}"
         )
@@ -1806,7 +1812,8 @@ async def _open_channel(interaction, ticket_type, reason, panel_id):
     )
     await send_open_log(interaction, channel, db()["open_tickets"][str(channel.id)])
 
-    await interaction.followup.send(f"✅ تم فتح التذكرة {channel.mention}", ephemeral=True)
+    message="Ticket opened" if preferences(interaction.guild.id)["language"]=="en" else "تم فتح التذكرة"
+    await interaction.followup.send(f"✅ {message} {channel.mention}", ephemeral=True)
 
 
 # ==================================
@@ -3417,7 +3424,7 @@ async def publish_web_panel(guild, value, job_id):
     panel=dict(old or dict(channel=channel.id,created_by=guild.me.id,created_at=str(datetime.now())),
                title=value["title"].strip(),description=value["description"].strip(),
                tickets=value["types"][:],revision=job_id)
-    embed=discord.Embed(title=panel["title"],description=panel["description"],color=discord.Color.blue())
+    embed=discord.Embed(title=panel["title"],description=panel["description"],color=panel_color())
     kwargs={}
     mode=value["mode"]
     if mode=="keep":

@@ -751,7 +751,7 @@ async def panel(
     image: str = None,
     color: str = None
 ):
-    embed_color = parse_hex_color(color, discord.Color.blurple())
+    embed_color = parse_hex_color(color, brand_color(interaction.guild.id))
     embed = discord.Embed(title="📌 Panel", description=description, color=embed_color)
     if image:
         embed.set_image(url=image)
@@ -965,6 +965,28 @@ def has_mod_permission(member):
             return True
     return False
 
+def general_settings(gid):
+    cfg=load_json(CONFIG_FILE,{}).get(str(gid),{})
+    previous=cfg.get("autorole_id")
+    return dict(language=cfg.get("language","ar"),color=cfg.get("embed_color","#51f3d0"),
+                people=[str(x) for x in cfg.get("autoroles",[previous] if previous else [])],
+                bots=[str(x) for x in cfg.get("bot_autoroles",[])])
+
+def brand_color(gid):
+    return parse_hex_color(general_settings(gid)["color"])
+
+async def assign_join_roles(member):
+    current=general_settings(member.guild.id)
+    verification=get_verification_config().get(str(member.guild.id),{})
+    protected={str(verification.get(k)) for k in ("verified_role_id","unverified_role_id")}
+    roles=[]
+    for rid in current["bots" if member.bot else "people"]:
+        role=member.guild.get_role(int(rid))
+        if rid not in protected and ordinary_role(role) and role not in member.roles:
+            roles.append(role)
+    if roles:
+        await member.add_roles(*roles,reason="ONIX • automatic roles")
+
 @bot.event
 async def on_member_join(member):
     guild = member.guild
@@ -973,7 +995,7 @@ async def on_member_join(member):
     # أعضاء جدد: إعطاؤهم رتبة غير موثّق حتى إتمام التحقق.
     verification_data = get_verification_config().get(guild_id, {})
     unverified_role = guild.get_role(int(verification_data.get("unverified_role_id", 0))) if verification_data.get("unverified_role_id") else None
-    if ordinary_role(unverified_role):
+    if not member.bot and ordinary_role(unverified_role):
         try:
             await member.add_roles(unverified_role, reason="بانتظار إتمام التحقق")
         except Exception as exc:
@@ -991,17 +1013,15 @@ async def on_member_join(member):
             except Exception:
                 pass
 
-    cfg = load_json(CONFIG_FILE, {})
-    # لا تمنح رتبة تلقائية قد تفتح القنوات قبل اجتياز التحقق.
-    role_id = cfg.get(guild_id, {}).get("autorole_id") if not verification_data.get("unverified_role_id") else None
-    if role_id:
-        role = guild.get_role(role_id)
-        if ordinary_role(role):
-            try: await member.add_roles(role)
-            except Exception: pass
+    if member.bot or not verification_data.get("unverified_role_id"):
+        try:
+            await assign_join_roles(member)
+        except discord.HTTPException:
+            logging.warning("Could not assign join roles in %s",guild_id)
 
+    english=general_settings(guild_id)["language"]=="en"
     await update_member_count(guild)
-    await send_log(guild, "📥 دخول عضو", f"العضو: {member.mention} (`{member.id}`)", discord.Color.green())
+    await send_log(guild, "📥 Member joined" if english else "📥 دخول عضو", f"{member.mention} (`{member.id}`)", brand_color(guild_id))
 
 @bot.event
 async def on_member_remove(member):
@@ -1409,7 +1429,7 @@ async def application_panel(
     application_config[gid] = config
     save_all_applications()
 
-    embed = discord.Embed(title=title, description=description, color=discord.Color.blurple())
+    embed = discord.Embed(title=title, description=description, color=brand_color(interaction.guild.id))
     if image:
         embed.set_image(url=image)
 
@@ -1650,7 +1670,7 @@ async def reaction_role(interaction: discord.Interaction, channel: discord.TextC
         return await interaction.response.send_message("لا يمكن توزيع رتبة بصلاحيات إدارية تلقائياً.", ephemeral=True)
     if not role_allowed(interaction, role):
         return await interaction.response.send_message("اختر رتبة عادية أدنى من رتبتك ورتبة البوت.", ephemeral=True)
-    embed = discord.Embed(title=title, description=description, color=discord.Color.blurple())
+    embed = discord.Embed(title=title, description=description, color=brand_color(interaction.guild.id))
     view = ReactionRoleView(role.id)
     msg = await channel.send(embed=embed, view=view)
 
@@ -1736,9 +1756,7 @@ async def complete_verification(interaction: discord.Interaction):
             await interaction.user.add_roles(verified_role, reason="اجتياز التحقق")
         if unverified_role and unverified_role in interaction.user.roles:
             await interaction.user.remove_roles(unverified_role, reason="اجتياز التحقق")
-        auto = interaction.guild.get_role(load_json(CONFIG_FILE, {}).get(guild_id, {}).get("autorole_id"))
-        if ordinary_role(auto) and auto not in (verified_role, unverified_role):
-            await interaction.user.add_roles(auto, reason="رتبة تلقائية بعد التحقق")
+        await assign_join_roles(interaction.user)
 
     except discord.Forbidden:
         return await interaction.response.send_message("❌ البوت لا يستطيع تعديل الرتب. ارفع رتبة البوت فوق رتب التحقق.", ephemeral=True)
@@ -1850,7 +1868,7 @@ async def verification_setup(interaction: discord.Interaction, channel: discord.
     data.setdefault(str(interaction.guild.id), {}).update(channel_id=channel.id, verified_role_id=verified_role.id, unverified_role_id=unverified_role.id)
     save_verification_config(data)
 
-    embed = discord.Embed(title="🔐 التحقق من العضوية", description="اضغط الزر أدناه وأكمل التحدي العشوائي. بعد الإجابة الصحيحة ستُفتح لك قنوات السيرفر.", color=discord.Color.blurple())
+    embed = discord.Embed(title="🔐 التحقق من العضوية", description="اضغط الزر أدناه وأكمل التحدي العشوائي. بعد الإجابة الصحيحة ستُفتح لك قنوات السيرفر.", color=brand_color(interaction.guild.id))
     embed.set_footer(text="تحديات حسابية واختيار من متعدد وتوصيل")
     panel_message = await channel.send(embed=embed, view=VerificationPanelView())
     data = get_verification_config()
@@ -1866,7 +1884,7 @@ async def verification_panel(interaction: discord.Interaction, channel: discord.
     target = channel or interaction.guild.get_channel(int(config.get("channel_id", 0))) if config.get("channel_id") else channel
     if not target:
         return await interaction.response.send_message("❌ حدد رومًا أو نفّذ `/verification` أولًا.", ephemeral=True)
-    embed = discord.Embed(title="🔐 التحقق من العضوية", description="اضغط الزر أدناه وأكمل التحدي العشوائي. بعد الإجابة الصحيحة ستُفتح لك قنوات السيرفر.", color=discord.Color.blurple())
+    embed = discord.Embed(title="🔐 التحقق من العضوية", description="اضغط الزر أدناه وأكمل التحدي العشوائي. بعد الإجابة الصحيحة ستُفتح لك قنوات السيرفر.", color=brand_color(interaction.guild.id))
     embed.set_footer(text="تحديات حسابية واختيار من متعدد وتوصيل")
     message = await target.send(embed=embed, view=VerificationPanelView())
     await interaction.response.send_message(f"✅ تم إرسال لوحة التحقق إلى {target.mention}.", ephemeral=True)
@@ -2122,6 +2140,7 @@ async def autorole(interaction: discord.Interaction, role: discord.Role):
     gid = str(interaction.guild.id)
     if gid not in config: config[gid] = {}
     config[gid]["autorole_id"] = role.id
+    config[gid]["autoroles"] = [role.id]
     save_json(CONFIG_FILE, config)
     await interaction.response.send_message(f"✅ تم تحديد الرتبة التلقائية {role.mention}")
 
@@ -2137,13 +2156,13 @@ async def set_mod_role(interaction: discord.Interaction, role: discord.Role):
 @bot.tree.command(name="rules", description="إرسال القوانين")
 @app_commands.checks.has_permissions(administrator=True)
 async def rules(interaction: discord.Interaction, text: str):
-    embed = discord.Embed(title="📜 القوانين", description=text, color=discord.Color.blue())
+    embed = discord.Embed(title="📜 القوانين", description=text, color=brand_color(interaction.guild.id))
     await interaction.channel.send(embed=embed)
     await interaction.response.send_message("✅ تم إرسال القوانين", ephemeral=True)
 
 @bot.tree.command(name="poll", description="إنشاء تصويت")
 async def poll(interaction: discord.Interaction, question: str):
-    embed = discord.Embed(title="📊 تصويت", description=question)
+    embed = discord.Embed(title="📊 تصويت", description=question,color=brand_color(interaction.guild.id))
     msg = await interaction.channel.send(embed=embed)
     await msg.add_reaction("✅")
     await msg.add_reaction("❌")
@@ -2228,7 +2247,7 @@ async def dm(interaction: discord.Interaction, member: discord.Member, message: 
 @bot.tree.command(name="announce", description="إرسال إعلان Embed")
 @app_commands.checks.has_permissions(administrator=True)
 async def announce(interaction: discord.Interaction, channel: discord.TextChannel, title: str, description: str):
-    embed = discord.Embed(title=title, description=description, color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
+    embed = discord.Embed(title=title, description=description, color=brand_color(interaction.guild.id), timestamp=datetime.now(timezone.utc))
     embed.set_footer(text=f"إعلان بواسطة {interaction.user}")
     await channel.send(embed=embed)
     await interaction.response.send_message("✅ تم إرسال الإعلان", ephemeral=True)
@@ -2458,7 +2477,7 @@ async def say(interaction: discord.Interaction, message: str):
 @bot.tree.command(name="embed", description="إرسال رسالة Embed من البوت")
 @app_commands.checks.has_permissions(administrator=True)
 async def embed_command(interaction: discord.Interaction, title: str, description: str):
-    embed = discord.Embed(title=title, description=description, color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
+    embed = discord.Embed(title=title, description=description, color=brand_color(interaction.guild.id), timestamp=datetime.now(timezone.utc))
     await interaction.response.send_message("✅ تم إرسال الـ Embed", ephemeral=True)
     await interaction.channel.send(embed=embed)
 
@@ -3347,6 +3366,7 @@ def finished_draws(gid):
 
 
 import onix_tickets
+onix_tickets.preferences=general_settings
 onix_tickets.install(bot)
 store = onix_store.Store(mega_db,filter_settings,shop_safe_role,role_allowed)
 store.install(bot)
