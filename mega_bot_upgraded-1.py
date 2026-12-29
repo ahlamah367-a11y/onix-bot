@@ -2,6 +2,7 @@ import logging
 import os
 import json
 import asyncio
+import onix_community as community
 import random
 import time
 import re
@@ -1100,6 +1101,18 @@ async def on_message(message):
     await handle_afk_message(message)
 
     await bot.process_commands(message)
+    await community.message(globals(),message)
+
+@bot.listen("on_voice_state_update")
+async def temporary_rooms(member,before,after):
+    if before.channel!=after.channel:
+        await community.voice(globals(),member.guild,member,after.channel,before.channel)
+
+@bot.listen("on_ready")
+async def restore_temporary_rooms():
+    for server in bot.guilds:
+        if not server.unavailable:
+            await community.voice(globals(),server)
 
 # ==================================
 # نظام التقديمات المتطور

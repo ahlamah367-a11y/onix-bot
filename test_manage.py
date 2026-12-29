@@ -127,3 +127,43 @@ class Management(unittest.IsolatedAsyncioTestCase):
         await self.r["assign_join_roles"](member)
         member.add_roles.assert_awaited_once()
         self.assertEqual(self.r["general_settings"](42),prefs)
+
+    async def test_community(self):
+        import onix_community as c
+        await self.execute("divider",dict(enabled="1"),False)
+        await self.execute("divider",dict(enabled="1",room="1",line="━━"))
+        await self.execute("react",dict(enabled="1",room="1",emoji="🔥"))
+        await self.execute("levels",dict(enabled="1"))
+        msg=MagicMock(guild=self.g,channel=self.ch,author=self.actor,add_reaction=AsyncMock())
+        await c.message(self.r,msg)
+        msg.add_reaction.assert_awaited_once_with("🔥")
+        self.assertEqual(self.ch.send.await_args.args[0],"━━")
+        self.g.get_member.return_value=None
+        self.assertIn("10 نقطة",await self.execute("ranking",{}))
+        self.assertIsNone(c.award(self.r["mega_db"],42,12,1))
+        self.assertEqual(c.award(self.r["mega_db"],43,12,1),10)
+        self.assertEqual(c.award(self.r["mega_db"],43,12,61),20)
+        await self.execute("react",dict(enabled="0"))
+        await c.message(self.r,msg)
+        msg.add_reaction.assert_awaited_once()
+
+    async def test_voice_lifecycle(self):
+        import onix_community as c
+        lobby=MagicMock(spec=discord.VoiceChannel,id=15)
+        lobby.name="Join"
+        lobby.permissions_for.return_value=discord.Permissions.all()
+        self.g.voice_channels=[lobby]
+        room=MagicMock(spec=discord.VoiceChannel,id=16,members=[self.actor],delete=AsyncMock())
+        self.g.create_voice_channel=AsyncMock(return_value=room)
+        self.g.get_channel.side_effect={15:lobby,16:room}.get
+        self.actor.voice.channel=lobby
+        self.actor.move_to=AsyncMock()
+        await self.execute("rooms",dict(enabled="1",lobby="15"))
+        await c.voice(self.r,self.g,self.actor,lobby)
+        self.actor.move_to.assert_awaited_once_with(room)
+        await c.cleanup(self.r["mega_db"],self.g)
+        room.delete.assert_not_awaited()
+        room.members=[]
+        await c.voice(self.r,self.g,self.actor,None,room)
+        room.delete.assert_awaited_once()
+        lobby.delete.assert_not_called()

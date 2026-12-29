@@ -9,6 +9,7 @@ from contextlib import closing
 from types import SimpleNamespace
 import discord
 from PIL import Image
+import onix_community as community
 import onix_dashboard as ui
 import onix_store as store
 import onix_tickets as tickets
@@ -171,6 +172,7 @@ def manifest(r,guild,db,result):
            name=r["load_member_count"]().get(gid,{}).get("name","👥 الأعضاء: {count}"))
     actions["application-set-questions"]["records"]={k:{f"q{idx+1}":val for idx,val in enumerate(v)}
         for k,v in r["application_questions"].get(gid,{}).items() if isinstance(v,list)}
+    community.describe(add,field,r["load_json"](community.FILE,{}).get(gid,{}))
     result["actions"]=actions
     result["config"]["manage"]=hashlib.sha256(json.dumps(actions,sort_keys=True).encode()).hexdigest()
 
@@ -326,6 +328,8 @@ async def run(r,guild,job,meta):
         con.execute("CREATE TABLE IF NOT EXISTS web_runs (token TEXT PRIMARY KEY, guild TEXT, actor TEXT, action TEXT, created INTEGER)")
         if not con.execute("INSERT OR IGNORE INTO web_runs VALUES(?,?,?,?,?)",(job["id"],str(guild.id),str(actor.id),name,int(time.time()))).rowcount:
             raise Refused("تم استلام الطلب مسبقًا، راجع النتيجة قبل التكرار")
+    if name in community.KEYS or name=="ranking":
+        return community.apply(r,guild,name,a,Refused)
     if name=="basics":
         if not re.fullmatch(r"#[a-fA-F0-9]{6}",a["color"]):
             raise Refused("لون غير صالح")
