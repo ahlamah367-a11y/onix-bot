@@ -1,6 +1,7 @@
 """Guild-scoped dashboard settings. Reuse the bot's authenticated sync request."""
 import base64
 import hashlib
+import onix_manage
 import json
 import asyncio
 import io
@@ -75,8 +76,9 @@ class Control:
                 member=guild.get_member(int(uid)) if uid.isdecimal() else None
                 staff.append([member.display_name if member else uid,counts.get("claimed",0),counts.get("closed",0)])
             result["staff"]=sorted(staff,key=lambda v:v[1],reverse=True)[:20]
+            onix_manage.manifest(r,guild,db,result)
         except Exception:
-            log.exception("Ticket statistics unavailable")
+            log.exception("Ticket or settings snapshot unavailable")
         finally:
             tickets._guild_id.reset(token)
         self.cache[gid]=(now,result)
@@ -100,7 +102,7 @@ class Control:
             validate_control(section,value,meta)
             if job["before"]!=meta["config"][section]:
                 raise ValueError("تم تعديل الإعداد من ديسكورد")
-            if section=="tickets":
+            if section in ("tickets","manage"):
                 self.running[gid]=asyncio.create_task(self.publish(guild,job))
                 return
             self.write(guild,section,value,job["id"])
@@ -155,17 +157,27 @@ class Control:
         tickets=self.r["onix_tickets"]
         token=tickets._guild_id.set(guild.id)
         ok=False
+        notice=""
+        section=job["section"]
         try:
             meta=self.snapshot(guild,True)
-            validate_control("tickets",job["value"],meta)
-            if job["before"]!=meta["config"]["tickets"]:
+            validate_control(section,job["value"],meta)
+            if job["before"]!=meta["config"][section]:
                 raise ValueError("stale panel")
-            await tickets.publish_web_panel(guild,job["value"],job["id"])
+            if section=="manage":
+                notice=await onix_manage.run(self.r,guild,job,meta)
+            else:
+                await tickets.publish_web_panel(guild,job["value"],job["id"])
             ok=True
-        except Exception:
-            log.exception("Ticket panel change failed for %s",gid)
+        except (onix_manage.Refused,onix_manage.store.StoreError) as err:
+            notice=str(err)
+        except Exception as err:
+            log.warning("Control job failed for %s (%s)",gid,type(err).__name__)
+            notice="تعذّر التنفيذ. راجع الروم والرتب وصلاحيات البوت ثم حدّث البيانات."
         finally:
             tickets._guild_id.reset(token)
             self.running.pop(gid,None)
             self.cache.pop(gid,None)
             self.receipts[gid]={"id":job["id"],"ok":ok}
+            if notice:
+                self.receipts[gid]["notice"]=notice[:3500]

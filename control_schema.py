@@ -4,6 +4,7 @@ import re
 
 LOGS = ("message", "member", "mod", "command")
 FIELDS = {
+    "manage":dict(action=str,args=dict),
     "tickets": dict(key=str,title=str,description=str,channel=str,types=list,newType=str,role=str,mode=str,jpeg=str,url=str),
     "evidence": {"channel":str},
     "welcome": {"enabled":bool, "channel":str, "message":str, "avatar":bool,
@@ -19,6 +20,26 @@ def validate_control(section, value, meta):
         raise ValueError("إعدادات غير مكتملة")
     if any(type(value[k]) is not t for k,t in fields.items()):
         raise ValueError("تحقق من نوع القيم")
+    if section=="manage":
+        action=meta.get("actions",{}).get(value["action"])
+        if not action or "manage" not in meta["config"]:
+            raise ValueError("هذه الوظيفة غير متاحة")
+        args=value["args"]
+        allowed={p["key"] for p in action["fields"]}
+        if set(args)-allowed or any(p["required"] and args.get(p["key"]) in (None,"",[]) for p in action["fields"]):
+            raise ValueError("أكمل الحقول المطلوبة")
+        for p in action["fields"]:
+            v=args.get(p["key"])
+            if v is None or v=="": continue
+            if p["kind"]=="roles":
+                if not isinstance(v,list) or any(x not in meta["supportRoles"] for x in v): raise ValueError("راجع الرتب")
+            elif not isinstance(v,str) or len(v)>p.get("limit",1900) or (p.get("options") is not None and v not in p["options"]):
+                raise ValueError("راجع حقل "+p["label"])
+            elif p["kind"] in ("member","role","channel","voice","private","category","target") and not re.fullmatch("[0-9]{1,20}",v):
+                raise ValueError("راجع الروم أو العضو أو الرتبة")
+            elif p["kind"]=="integer" and not re.fullmatch("-?[0-9]{1,15}",v):
+                raise ValueError("أدخل رقمًا صحيحًا")
+        return
     if section=="welcome":
         if value["channel"] and value["channel"] not in meta["sendable"]:
             raise ValueError("البوت لا يستطيع إرسال الترحيب في هذه القناة")
@@ -48,7 +69,7 @@ def validate_control(section, value, meta):
         if any(type(k)!=str or k not in meta["ticketTypes"] for k in types) or len(set(types))!=len(types) or len(types)>24:
             raise ValueError("راجع أنواع التذاكر")
         if value["newType"]:
-            if types or not 1<=len(value["newType"].strip())<=100 or value["role"] not in meta["supportRoles"]:
+            if len(types)>=24 or not 1<=len(value["newType"].strip())<=100 or value["role"] not in meta["supportRoles"]:
                 raise ValueError("اكتب اسم النوع الجديد واختر رتبة الدعم")
         elif not types and not key:
             raise ValueError("اختر نوعًا أو أنشئ نوعًا جديدًا")

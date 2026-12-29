@@ -1407,13 +1407,9 @@ class TicketSelect(discord.ui.Select):
             )
             return
 
-        for t in db()["open_tickets"].values():
-            if not t.get("closed") and t.get("owner") == user_id:
-                await interaction.response.send_message(
-                    "❌ لديك تذكرة مفتوحة بالفعل.",
-                    ephemeral=True
-                )
-                return
+        denied=opening_error(interaction.user,ticket_type)
+        if denied:
+            return await interaction.response.send_message(denied,ephemeral=True)
 
         if ticket_settings.get("ask_reason"):
             await interaction.response.send_modal(
@@ -1665,11 +1661,24 @@ def sanitize_ticket_channel_name(name, fallback="ticket"):
 _opening = set()
 
 
+def opening_error(user,ticket_type):
+    settings=db()["tickets"].get(ticket_type)
+    if not settings:
+        return "هذا النوع غير موجود."
+    if set(settings.get("blocked_roles",[])).intersection(r.id for r in user.roles):
+        return "إحدى رتبك ممنوعة من فتح هذا النوع."
+    rows=[t for t in db()["open_tickets"].values() if t.get("owner")==user.id and not t.get("closed")]
+    if len(rows)>=int(settings.get("max_tickets") or 1):
+        return "وصلت إلى حد التذاكر المفتوحة."
+    if settings.get("prevent_same_type",True) and any(t.get("type")==ticket_type for t in rows):
+        return "لديك تذكرة مفتوحة من هذا النوع."
+
+
 async def create_ticket(interaction, ticket_type, reason=None, panel_id=None):
     key = (interaction.guild.id, interaction.user.id)
-    if key in _opening or any(t.get("owner") == key[1] and not t.get("closed")
-                              for t in db()["open_tickets"].values()):
-        return await interaction.response.send_message("لديك تذكرة مفتوحة أو قيد الإنشاء.", ephemeral=True)
+    denied=opening_error(interaction.user,ticket_type)
+    if key in _opening or denied:
+        return await interaction.response.send_message(denied or "تذكرتك قيد الإنشاء.",ephemeral=True)
     if ticket_type not in db()["panels"].get(panel_id, {}).get("tickets", []):
         return await interaction.response.send_message("لم يعد هذا الخيار متاحاً.", ephemeral=True)
     _opening.add(key)
@@ -1792,7 +1801,7 @@ async def _open_channel(interaction, ticket_type, reason, panel_id):
     await channel.send(
         content=staff_mention or None,
         embed=embed,
-        view=TicketButtons(),
+        view=TicketButtons(settings.get("claim",True)),
         allowed_mentions=discord.AllowedMentions(roles=True, users=True, everyone=False, replied_user=False)
     )
     await send_open_log(interaction, channel, db()["open_tickets"][str(channel.id)])
@@ -1806,8 +1815,10 @@ async def _open_channel(interaction, ticket_type, reason, panel_id):
 
 class TicketButtons(GuildView):
 
-    def __init__(self):
+    def __init__(self,claim=True):
         super().__init__(timeout=None)
+        if not claim:
+            self.remove_item(self.claim)
 
     @discord.ui.button(
         label="Claim",
@@ -1825,6 +1836,8 @@ class TicketButtons(GuildView):
             await interaction.response.send_message("❌ التذكرة غير موجودة", ephemeral=True)
             return
 
+        if not db()["tickets"].get(ticket["type"],{}).get("claim",True):
+            return await interaction.response.send_message("الاستلام معطّل لهذا النوع.",ephemeral=True)
         if ticket.get("closed") or ticket.get("claimed"):
             await interaction.response.send_message("⚠️ هذه التذكرة تم استلامها مسبقاً", ephemeral=True)
             return
@@ -1885,7 +1898,7 @@ async def finish_close(interaction, ticket):
     channel = interaction.channel
     try:
         if db()["log_channels"].get("close"):
-            transcript = await create_transcript(channel)
+            transcript = await create_transcript(channel) if db()["tickets"].get(ticket["type"],{}).get("transcript",True) else None
             if not await send_close_log(interaction, channel, transcript, ticket["close_reason"]):
                 raise RuntimeError("Transcript delivery failed")
         await channel.delete(reason="Ticket closed")
@@ -2161,6 +2174,8 @@ async def claim_ticket(interaction: discord.Interaction):
         await interaction.response.send_message("❌ التذكرة غير موجودة", ephemeral=True)
         return
 
+    if not db()["tickets"].get(ticket["type"],{}).get("claim",True):
+        return await interaction.response.send_message("الاستلام معطّل لهذا النوع.",ephemeral=True)
     if ticket.get("closed") or ticket.get("claimed"):
         await interaction.response.send_message("⚠️ هذه التذكرة تم استلامها مسبقاً", ephemeral=True)
         return
@@ -2198,6 +2213,20 @@ async def claim_ticket(interaction: discord.Interaction):
 async def close_ticket(interaction: discord.Interaction):
     row = get_ticket_from_channel(interaction.channel.id)
     if row and row["owner"] == interaction.user.id and not row.get("closed"):
+        if not db()["tickets"].get(row["type"],{}).get("rating",True):
+            view=GuildView(timeout=60)
+            button=discord.ui.Button(label="تأكيد إغلاق التذكرة",style=discord.ButtonStyle.danger)
+            async def confirm(i):
+                current=get_ticket_from_channel(i.channel.id)
+                if current is not row or row.get("closed") or i.user.id!=row["owner"]:
+                    return await i.response.send_message("الطلب غير متاح.",ephemeral=True)
+                row.update(closed=True,closed_by=i.user.id,closed_at=str(datetime.now()),close_reason="إغلاق من صاحب التذكرة")
+                save_database()
+                await i.response.send_message("جاري الإغلاق.",ephemeral=True)
+                await finish_close(i,row)
+            button.callback=confirm
+            view.add_item(button)
+            return await interaction.response.send_message("سيتم حذف الروم بعد الإغلاق.",view=view,ephemeral=True)
         return await interaction.response.send_message("قيّم الخدمة لإغلاق تذكرتك", view=RatingView(interaction.channel.id), ephemeral=True)
     if not check_staff(interaction):
         await interaction.response.send_message("❌ لا تملك صلاحية إغلاق التذكرة.", ephemeral=True)
@@ -2333,8 +2362,9 @@ async def reopen_ticket(interaction: discord.Interaction):
     row = get_ticket_from_channel(interaction.channel.id)
     if not row.get("closed") or not row.get("counted"):
         return await interaction.response.send_message("التذكرة ليست مؤرشفة.", ephemeral=True)
-    if any(t["owner"] == row["owner"] and not t.get("closed") for t in db()["open_tickets"].values()):
-        return await interaction.response.send_message("لدى العضو تذكرة أخرى مفتوحة.", ephemeral=True)
+    owner=interaction.guild.get_member(row["owner"])
+    if owner and opening_error(owner,row["type"]):
+        return await interaction.response.send_message("راجع حد التذاكر ورتب صاحبها.",ephemeral=True)
     await interaction.channel.set_permissions(interaction.guild.default_role, view_channel=False)
     await set_member_writes(interaction.channel, True)
     ticket = get_ticket_from_channel(interaction.channel.id)
@@ -3425,7 +3455,7 @@ async def publish_web_panel(guild, value, job_id):
         new_type=default_ticket()
         new_type.update(name=value["newType"].strip(),staff_roles=[role.id],
             open_category=data["auto_setup"].get("open_category"),close_category=data["auto_setup"].get("close_category"))
-        panel["tickets"]=[tid]
+        panel["tickets"].append(tid)
         data["tickets"][tid]=new_type
     data["panels"][key]=panel
     try:
