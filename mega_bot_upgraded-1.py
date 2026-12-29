@@ -3342,6 +3342,8 @@ store = onix_store.Store(mega_db,filter_settings,shop_safe_role,role_allowed)
 store.install(bot)
 dashboard_ui.install(bot, extra_commands, filter_settings, application_types, mega_setting, finished_draws)
 shortcuts = onix_aliases.Aliases(bot)
+from onix_control import Control
+shortcuts.control = Control(globals())
 
 
 if __name__ == "__main__":
