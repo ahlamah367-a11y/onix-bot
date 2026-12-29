@@ -1,3 +1,4 @@
+import logging
 import os
 import json
 import asyncio
@@ -24,8 +25,10 @@ def run_flask():
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
 
-# تشغيل السيرفر في خلفية البوت
-threading.Thread(target=run_flask, daemon=True).start()
+if __name__ == "__main__" and os.getenv("ONIX_DATA_DIR"):
+    storage = os.path.abspath(os.path.expanduser(os.environ["ONIX_DATA_DIR"]))
+    os.makedirs(storage, exist_ok=True)
+    os.chdir(storage)
 # ---------------------------------------------
 
 # ==================================
@@ -93,8 +96,10 @@ def load_json(filename, default=None):
     return default
 
 def save_json(filename, data):
-    with open(filename, "w", encoding="utf-8") as f:
+    tmp = filename + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4, ensure_ascii=False)
+    os.replace(tmp, filename)
 
 
 # ==================================
@@ -575,7 +580,7 @@ class GeneralButtonModal(discord.ui.Modal):
             button_image = urls[0]
 
         button_data = {
-            "id": str(random.randint(100000, 999999)),
+            "id": str(interaction.id),
             "name": self.button_name.value,
             "emoji": self.button_emoji.value or None,
             "style": self.button_style.value or "secondary",
@@ -596,12 +601,10 @@ class GeneralButtonModal(discord.ui.Modal):
             )
             return
 
-        panel_id = str(random.randint(100000000, 999999999))
+        panel_id = str(interaction.id)
         self.panel_data["id"] = panel_id
         self.panel_data["created_at"] = time.time()
 
-        general_panels.append(self.panel_data)
-        save_general_panels()
 
         view = GeneralPanelView(self.panel_data)
         panel_color = parse_hex_color(self.panel_data.get("color"), discord.Color.blurple())
@@ -614,9 +617,12 @@ class GeneralButtonModal(discord.ui.Modal):
         if self.panel_data.get("image"):
             embed.set_image(url=self.panel_data["image"])
 
-        await interaction.response.send_message("✅ تم إنشاء البانل بنجاح!", ephemeral=True)
-        await interaction.channel.send(embed=embed, view=view)
-        bot.add_view(view)
+        await interaction.response.defer(ephemeral=True)
+        message = await interaction.channel.send(embed=embed, view=view)
+        self.panel_data.update(guild_id=interaction.guild.id, channel_id=interaction.channel.id, message_id=message.id)
+        general_panels.append(self.panel_data)
+        save_general_panels()
+        await interaction.followup.send("✅ تم إنشاء البانل بنجاح!", ephemeral=True)
 
 
 class GeneralPanelModal(discord.ui.Modal):
@@ -1126,7 +1132,7 @@ class ApplyModal(discord.ui.Modal):
             await interaction.response.send_message("❌ لديك تقديم قيد المراجعة بالفعل.", ephemeral=True)
             return
 
-        app_id = random.randint(100000, 999999)
+        app_id = interaction.id
         answers = [item.value or "لم يكتب" for item in self.inputs]
 
         if gid not in applications_data:
@@ -1161,7 +1167,10 @@ class ApplyModal(discord.ui.Modal):
                 embed.add_field(name=str(q_name)[:256], value=str(answer)[:1024], inline=False)
 
             embed.add_field(name="📌 الحالة", value="🟡 **قيد المراجعة**", inline=False)
-            await result_channel.send(embed=embed, view=ApplicationControlView(interaction.user.id, app_id))
+            record = next(a for a in applications_data[gid] if a["id"] == app_id)
+            result = await result_channel.send(embed=embed, view=ApplicationControlView(interaction.user.id, app_id))
+            record["message_id"] = result.id
+            save_all_applications()
 
         await interaction.response.send_message("✅ تم إرسال التقديم بنجاح.", ephemeral=True)
 
@@ -1187,7 +1196,7 @@ class ApplicationControlView(discord.ui.View):
             user_id = self.user_id
 
         gid = str(interaction.guild.id)
-        application = next((app for app in applications_data.get(gid, []) if app.get("id") == app_id), None)
+        application = next((app for app in applications_data.get(gid, []) if app.get("id") == app_id and app.get("user_id") == user_id), None)
 
         if not application:
             await interaction.response.send_message("❌ لم يتم العثور على التقديم.", ephemeral=True)
@@ -1261,7 +1270,7 @@ class ApplicationControlView(discord.ui.View):
             user_id = self.user_id
 
         gid = str(interaction.guild.id)
-        application = next((app for app in applications_data.get(gid, []) if app.get("id") == app_id), None)
+        application = next((app for app in applications_data.get(gid, []) if app.get("id") == app_id and app.get("user_id") == user_id), None)
 
         if not application:
             await interaction.response.send_message("❌ لم يتم العثور على التقديم.", ephemeral=True)
@@ -2333,43 +2342,61 @@ async def help_command(interaction: discord.Interaction):
 # تشغيل البوت والأحداث العامة
 # ==================================
 
+def register_panel(view, record, *, legacy=False):
+    # Older dynamic panels and reviews have unique custom IDs but no message ID.
+    raw = record.get("message_id")
+    if raw is None and legacy:
+        bot.add_view(view)
+        return
+    message_id = int(raw)
+    if message_id <= 0:
+        raise ValueError("Invalid panel message ID")
+    bot.add_view(view, message_id=message_id)
+
+
+@bot.event
+async def setup_hook():
+    # Register once before gateway traffic, including interactions before READY.
+    bot.add_view(VerificationPanelView())
+    bot.add_view(MegaTicketView())
+    bot.add_view(MegaTicketControls())
+
+    for gid, records in applications_data.items():
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            try:
+                if record.get("status") == "pending":
+                    view = ApplicationControlView(int(record["user_id"]), int(record["id"]))
+                    register_panel(view, record, legacy=True)
+            except Exception:
+                logging.exception("Cannot restore application in guild %s", gid)
+
+    for item in persistent_panels:
+        try:
+            if item.get("type") == "application":
+                register_panel(ApplicationSelectView(item["guild_id"]), item)
+            elif item.get("type") == "reaction_role":
+                register_panel(ReactionRoleView(int(item["role_id"])), item)
+        except Exception:
+            logging.exception("Cannot restore application or role panel")
+
+    for item in general_panels:
+        try:
+            if "button_name" in item:
+                register_panel(LegacyGeneralPanelView(
+                    item["button_name"], item.get("button_emoji"),
+                    item["button_description"], item.get("color")
+                ), item)
+            elif item.get("id") and item.get("buttons"):
+                register_panel(GeneralPanelView(item), item, legacy=True)
+        except Exception:
+            logging.exception("Cannot restore general panel")
+
+
 @bot.event
 async def on_ready():
     print(f"🤖 Bot Online: {bot.user}")
-
-    # إضافة Persistent Views الخاصة بالأزرار التي يجب أن تعمل بعد إعادة التشغيل
-    bot.add_view(ApplicationControlView())
-    bot.add_view(VerificationPanelView())
-
-    # استعادة البانلات المعتادة للتقديمات والتفاعل
-    for panel_item in persistent_panels:
-        try:
-            ptype = panel_item.get("type")
-            if ptype == "application":
-                bot.add_view(ApplicationSelectView(panel_item["guild_id"]), message_id=panel_item["message_id"])
-            elif ptype == "reaction_role":
-                bot.add_view(ReactionRoleView(panel_item["role_id"]), message_id=panel_item["message_id"])
-        except Exception as e:
-            print(f"Failed persistent view: {e}")
-
-    # استعادة البانلات العامة (القديمة والديناميكية)
-    for panel_item in general_panels:
-        try:
-            if isinstance(panel_item, dict):
-                if "button_name" in panel_item:
-                    bot.add_view(
-                        LegacyGeneralPanelView(
-                            panel_item["button_name"],
-                            panel_item["button_emoji"],
-                            panel_item["button_description"],
-                            panel_item.get("color")
-                        ),
-                        message_id=panel_item.get("message_id")
-                    )
-                elif "id" in panel_item and "buttons" in panel_item:
-                    bot.add_view(GeneralPanelView(panel_item))
-        except Exception as e:
-            print(f"Failed panel view restoration: {e}")
 
     # المزامنة مع سيرفرات الديسكورد
     try:
@@ -3234,17 +3261,9 @@ async def mega_member_ban(guild, user):
 async def mega_member_unban(guild, user):
     await mega_log(guild,"mod","🔓 فك حظر عضو",f"👤 {user}\n🆔 `{user.id}`",discord.Color.green())
 
-# إعادة إضافة الـ Views بعد إعادة تشغيل البوت
-@bot.listen("on_ready")
-async def mega_restore_views():
-    try:
-        bot.add_view(MegaTicketView())
-        bot.add_view(MegaTicketControls())
-    except Exception:
-        pass
-
-TOKEN = os.getenv("DISCORD_TOKEN")
-if TOKEN:
-    bot.run(TOKEN)
-else:
-    print("❌ Token not found!")
+if __name__ == "__main__":
+    token = os.getenv("DISCORD_TOKEN")
+    if not token:
+        raise SystemExit("DISCORD_TOKEN is missing")
+    threading.Thread(target=run_flask, daemon=True).start()
+    bot.run(token)
