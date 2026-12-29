@@ -212,6 +212,7 @@ def persist(path,settings):
 class Aliases:
     def __init__(self,bot):
         self.bot=bot
+        self.control=None
         self.task=None
         self.tables={}
         self.cooldowns={}
@@ -231,8 +232,12 @@ class Aliases:
             self.task=asyncio.create_task(self.loop())
 
     def payload(self):
-        return {"bot":str(self.bot.user.id),"guilds":{
+        result={"bot":str(self.bot.user.id),"guilds":{
             str(g.id):metadata(g,self.tables.get(g.id,(-1,))[0]) for g in self.bot.guilds}}
+
+        if self.control:
+            result["control"]={str(g.id):self.control.describe(g) for g in self.bot.guilds}
+        return result
 
     def update(self,data):
         tables={}
@@ -253,7 +258,11 @@ class Aliases:
                 headers={"Authorization":"Bearer "+self.key}) as response:
             if response.status!=200:
                 raise ValueError(f"sync rejected ({response.status})")
-            result=(await response.json())["settings"]
+            reply=await response.json()
+            if self.control and url==self.url:
+                for guild in self.bot.guilds:
+                    self.control.apply(guild,reply.get("jobs",{}).get(str(guild.id)))
+            result=reply["settings"]
             for gid in payload["guilds"]:
                 version,rules=result[gid]
                 if type(version) is not int or version<0:
