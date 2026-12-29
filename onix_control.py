@@ -1,6 +1,7 @@
 """Guild-scoped dashboard settings. Reuse the bot's authenticated sync request."""
 import base64
 import hashlib
+import json
 import asyncio
 import io
 import logging

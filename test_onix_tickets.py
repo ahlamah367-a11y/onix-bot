@@ -331,3 +331,26 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await t.publish_web_panel(self.guild,dict(value,title="changed"),"ghi")
         self.assertEqual(t.db()["panels"]["panel_abc"]["title"],"الدعم")
+
+    async def test_dashboard_to_ticket_receipt(self):
+        r=runpy.run_path("mega_bot_upgraded-1.py")
+        ctl=r["shortcuts"].control
+        g=self.guild
+        g.member_count=10
+        g.me.id=11
+        self.role.managed=False
+        self.role.name="staff"
+        g.roles=[self.role]
+        self.channel.send.return_value=MagicMock(id=701)
+        g.text_channels=[self.channel]
+        desc=ctl.describe(g)
+        v=dict(key="",title="تجربة",description="بانل",types=[],role="10",channel="99",mode="url",
+            url="https://example.com/p.jpg",jpeg="",newType="help")
+        j=dict(id="xyz",value=v,before=desc["config"]["tickets"],section="tickets")
+        ctl.apply(g,j)
+        ctl.apply(g,j)
+        await ctl.running["42"]
+        result=ctl.describe(g)
+        self.assertEqual(result["receipt"],dict(id="xyz",ok=True))
+        self.assertEqual(result["panels"]["panel_xyz"]["message"],"701")
+        self.channel.send.assert_awaited_once()
