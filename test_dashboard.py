@@ -172,7 +172,7 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         m=self.modules
         m["applications_data"]["42"]=[dict(user_id=500,id=111,status="pending",message_id=888,type="support")]
         with patch.object(self.bot,"add_view") as add, patch.object(self.bot.tree,"sync",new=AsyncMock()), patch.object(self.bot,"giveaway_task",MagicMock(done=lambda:False),create=True):
-            await m["on_ready"]()
+            await self.bot.setup_hook()
         self.assertTrue(any(x.kwargs.get("message_id")==888 and x.args[0].accept_btn.custom_id=="app_accept:111:500" for x in add.call_args_list))
         view=m["ApplicationControlView"](500,111)
         i.message.embeds=[]
