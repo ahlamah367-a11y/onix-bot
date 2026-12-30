@@ -14,14 +14,14 @@ import discord
 import onix_dashboard as dashboard
 import onix_tickets
 
-DIRECT = {"afk","lock","unlock","warn","timeout","unmute","avatar","balance","stats","ping","serverinfo","userinfo"}
+DIRECT = {"ban","kick","clear","afk","lock","unlock","warn","timeout","unmute","avatar","balance","stats","ping","serverinfo","userinfo"}
 # Only member-facing shortcuts may run without Use Application Commands.
 PUBLIC = {
     "avatar","balance","ping","stats","serverinfo","userinfo","afk","daily","pay",
     "shop","inventory","help","suggest","poll","menu:afk-list","menu:afk-status",
     "menu:botinfo","menu:uptime","menu:channelinfo","menu:rolelist",
 }
-TEXT = DIRECT | {"ban","kick","clear"}
+
 
 def resolve(bot,name):
     if name.startswith("menu:") or name in ("lock","unlock"):
@@ -93,7 +93,7 @@ def metadata(guild, applied):
 def parse(message, name, args):
     if name=="afk":
         return ({"reason":args} if args else {}) if len(args)<=400 and "\n" not in args else None
-    if name not in TEXT or name in ("lock","unlock","stats","ping","serverinfo"):
+    if name not in DIRECT or name in ("lock","unlock","stats","ping","serverinfo"):
         return {} if not args else None
     if name=="clear":
         return {"amount":int(args)} if re.fullmatch(r"[0-9]{1,3}",args) and 1<=int(args)<=100 else None
@@ -185,14 +185,7 @@ class Confirmation(discord.ui.View):
         if not await dashboard.allowed(i,cmd):
             return await i.response.send_message("صلاحيات غير كافية.",ephemeral=True)
         try:
-            if name=="clear":
-                await i.response.defer(ephemeral=True,thinking=True)
-                deleted=await i.channel.purge(limit=self.params["amount"],before=self.original)
-                await i.followup.send(f"تم حذف {len(deleted)} رسالة.",ephemeral=True)
-            elif name in ("ban","kick"):
-                await cmd.callback(i,**self.params)
-            else:
-                await launch(self.engine,i,name,self.word,self.original)
+            await launch(self.engine,i,name,self.word,self.original)
         finally:
             try:
                 await i.message.delete()
@@ -382,13 +375,16 @@ class Aliases:
                 view=Confirmation(self,m,name,params,word)
                 if name=="shop":
                     text="افتح المتجر في لوحة خاصة بك."
-                elif name=="clear":
-                    text=f'تأكيد مسح آخر {params["amount"]} رسالة قبل الأمر؟'
-                elif name not in ("ban","kick"):
-                    text="متابعة • "+COMMANDS[name][0]
                 else:
-                    text=f'تأكيد {COMMANDS[name][0]} {params["member"].mention}؟'
+                    text="متابعة • "+COMMANDS[name][0]
                 view.prompt=await m.channel.send(text,view=view,allowed_mentions=discord.AllowedMentions.none())
+                return True
+            if name=="clear":
+                # Never include the shortcut or messages posted after it.
+                try:
+                    await m.channel.purge(limit=params["amount"],before=m)
+                except discord.HTTPException:
+                    return await self.explain(m,"تعذّر إكمال المسح. راجع صلاحيات البوت والرسائل المتبقية.")
                 return True
             await cmd.callback(context,**params)
         except (discord.HTTPException,discord.app_commands.CheckFailure):

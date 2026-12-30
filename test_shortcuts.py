@@ -164,10 +164,43 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         await state["handle_afk_message"](m)
         self.assertFalse(state["get_user_afk"]("100","22"))
 
-    async def test_confirmation(self):
+    async def test_clear_direct(self):
         m=self.m
-        m.content="حظر <@44>"
-        self.a.update({"100":[3,{"ban":rule("حظر")}]})
+        self.a.update({"100":[3,{"clear":rule("م")}]})
+        for n in (1,50,100):
+            m.content=f"م {n}"
+            m.channel.purge.reset_mock()
+            self.assertTrue(await self.a.handle(m))
+            m.channel.purge.assert_awaited_once_with(limit=n,before=m)
+        m.channel.send.assert_not_called()
+        m.channel.purge.reset_mock()
+        for m.content in ("م","م 0","م 101","م -2","م 1 50"):
+            self.assertFalse(await self.a.handle(m))
+        m.channel.purge.assert_not_called()
+        m.content="م 50"
+        m.channel.permissions_for.return_value=discord.Permissions(view_channel=True,send_messages=True,use_application_commands=True)
+        await self.a.handle(m)
+        m.channel.purge.assert_not_called()
+
+    async def test_direct_moderation(self):
+        m=self.m
+        target=m.guild.get_member.return_value
+        for name,word in (("ban","حظر"),("kick","طرد")):
+            self.a.update({"100":[3,{name:rule(word)}]})
+            m.content=word+" <@44> اختبار"
+            with patch.dict(resolve(self.bot,name).callback.__globals__,{"send_log":AsyncMock()}):
+                self.assertTrue(await self.a.handle(m))
+                getattr(target,name).assert_awaited_once_with(reason="اختبار")
+                self.assertNotIn("view",m.channel.send.await_args.kwargs)
+                target.id=m.author.id
+                await self.a.handle(m)
+                getattr(target,name).assert_awaited_once()
+                target.id=44
+
+    async def test_launcher_rechecks_access(self):
+        m=self.m
+        m.content="متجر"
+        self.a.update({"100":[3,{"shop":rule("متجر")}]})
         await self.a.handle(m)
         view=m.channel.send.await_args.kwargs["view"]
         self.a.update({"100":[4,{}]})
@@ -175,7 +208,7 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         i.response.edit_message=AsyncMock()
         await view.execute.callback(i)
         i.response.edit_message.assert_awaited_once()
-        m.guild.get_member.return_value.ban.assert_not_called()
+
     async def test_cooldown(self):
         m=self.m
         m.content="افتار"
