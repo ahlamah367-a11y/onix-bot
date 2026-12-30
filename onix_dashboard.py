@@ -239,6 +239,10 @@ class Menu(discord.ui.View):
                             async def save(it,n=name):
                                 await self.action_selected(it,n)
                             self.button("دليل "+label,save,discord.ButtonStyle.primary)
+            if self.section=="mod":
+                directory=self.reg.bot.tree.get_command("shortcuts")
+                if directory:
+                    self.button("دليل الاختصارات",directory.callback,discord.ButtonStyle.primary)
             if self.section=="tickets":
                 e.description="استخدم أوامر التذاكر داخل روم التذكرة حسب صلاحياتك."
                 for group in ("ticket","ticket-admin"):

@@ -2329,13 +2329,14 @@ async def channel_switch(i, permission, disable):
     channel = i.channel
     if not isinstance(channel, discord.TextChannel):
         return await i.response.send_message("استخدم هذا الخيار في روم نصي.", ephemeral=True)
+    posting = permission == "send_messages"
     role = i.guild.default_role
     overrides = channel.overwrites_for(role)
     key = f"{i.guild.id}:{channel.id}:{permission}"
     saved = load_json("channel_states.json")
     if disable:
         if key in saved:
-            return await i.response.send_message("هذا التقييد مفعل مسبقاً.", ephemeral=True)
+            return await i.response.send_message("الشات مقفول مسبقًا." if posting else "الروم مخفي مسبقًا.", ephemeral=True)
         old = getattr(overrides, permission)
         setattr(overrides, permission, False)
     else:
@@ -2349,7 +2350,13 @@ async def channel_switch(i, permission, disable):
     else:
         saved.pop(key, None)
     save_json("channel_states.json", saved)
-    await i.response.send_message("تم تطبيق التقييد." if disable else "تمت استعادة الصلاحية السابقة.", ephemeral=True)
+    if posting:
+        result = "🔒 تم قفل الشات." if disable else "🔓 تم فتح الشات."
+        if not disable and overrides.send_messages is False:
+            result = "رجعت الصلاحيات السابقة، والشات كان مقفول من قبل."
+    else:
+        result = "تم إخفاء الروم." if disable else "تمت استعادة إعدادات ظهور الروم."
+    await i.response.send_message(result, ephemeral=True)
 
 
 @bot.tree.command(name="lock", description="قفل الروم")
@@ -3385,6 +3392,7 @@ store = onix_store.Store(mega_db,filter_settings,shop_safe_role,role_allowed)
 store.install(bot)
 dashboard_ui.install(bot, extra_commands, filter_settings, application_types, mega_setting, finished_draws)
 shortcuts = onix_aliases.Aliases(bot)
+onix_aliases.install_directory(bot, shortcuts)
 from onix_control import Control
 shortcuts.control = Control(globals())
 

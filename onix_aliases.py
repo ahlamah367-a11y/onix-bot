@@ -1,4 +1,4 @@
-"""Receive per-server message shortcuts. Slash commands remain unchanged."""
+"""Receive per-server message shortcuts. Includes a private slash directory."""
 import asyncio
 import logging
 import json
@@ -142,13 +142,106 @@ def blocked_reason(name,rule,member,channel):
 def permitted(name,rule,member,channel):
     return blocked_reason(name,rule,member,channel) is None
 
+USAGE = {
+    "ban": ("@عضو [السبب]", "@عضو مخالفة القوانين"),
+    "kick": ("@عضو [السبب]", "@عضو إزعاج"),
+    "warn": ("@عضو السبب", "@عضو تكرار الرسائل"),
+    "timeout": ("@عضو المدة [السبب]", "@عضو 10m إزعاج"),
+    "unmute": ("@عضو", "@عضو"),
+    "clear": ("عدد من 1 إلى 100", "5"),
+    "userinfo": ("[@عضو]", "@عضو"),
+    "afk": ("[السبب]", "مشغول"),
+}
+
+
+def usage(name, word, example=False):
+    if name not in DIRECT:
+        return f"`{word}` ثم اضغط «متابعة»"
+    args = USAGE.get(name, (COMMANDS[name][2], COMMANDS[name][2]))[int(example)]
+    return "`" + (word+" "+args).strip() + "`"
+
+
+def instruction(name, word, rich):
+    title=COMMANDS[name][0]
+    syntax=usage(name,word)
+    example=usage(name,word,True)
+    if not rich:
+        return dict(content=f"{title} • طريقة الاستخدام {syntax}\nمثال {example}")
+    card=discord.Embed(title=title,colour=0x51DCC0)
+    card.add_field(name="طريقة الاستخدام",value=syntax,inline=False)
+    if example!=syntax:
+        card.add_field(name="مثال",value=example,inline=False)
+    card.set_footer(text="استبدل @عضو بمنشن الشخص المطلوب. ما بين [ ] اختياري.")
+    return dict(embed=card)
+
+
+class Directory(discord.ui.View):
+    """Private, guild-scoped help. Rebuild on navigation to honor permission changes."""
+    def __init__(self, engine, user_id):
+        super().__init__(timeout=150)
+        self.engine, self.user_id = engine, user_id
+        self.page = 0
+
+    async def interaction_check(self,i):
+        return i.user.id==self.user_id
+
+    async def render(self,i,initial=False):
+        rows=[]
+        table=self.engine.tables.get(i.guild.id)
+        if not table or time.monotonic()-self.engine.last>30:
+            empty="بانتظار مزامنة الاختصارات مع الموقع. جرّب بعد قليل."
+        elif not isinstance(i.channel, discord.TextChannel):
+            empty="استخدم الدليل في روم نصي عادي."
+        else:
+            empty="ما في اختصارات مفعّلة متاحة لك في هذا الروم."
+            for name,rule in dict(table[1].values()).items():
+                if not permitted(name,rule,i.user,i.channel):
+                    continue
+                if not await dashboard.allowed(i,resolve(self.engine.bot,name)):
+                    continue
+                for word in rule["words"]:
+                    rows.append(f"**{COMMANDS[name][0]}** · {usage(name,word)}")
+        count=max(1,(len(rows)+7)//8)
+        self.page=min(max(0,self.page),count-1)
+        self.previous.disabled=self.page==0
+        self.next_page.disabled=self.page==count-1
+        body="\n\n".join(rows[self.page*8:self.page*8+8]) or empty
+        card=discord.Embed(title="اختصارات السيرفر",description=body,colour=0x51DCC0)
+        card.set_footer(text=f"صفحة {self.page+1} من {count} • ما بين [ ] اختياري")
+        options=dict(embed=card,view=self if count>1 else None)
+        if initial:
+            return await i.response.send_message(ephemeral=True,**options)
+        return await i.response.edit_message(**options)
+
+    @discord.ui.button(label="السابق")
+    async def previous(self,i,button):
+        self.page-=1
+        await self.render(i)
+
+    @discord.ui.button(label="التالي")
+    async def next_page(self,i,button):
+        self.page+=1
+        await self.render(i)
+
+
+def install_directory(bot,engine):
+    @bot.tree.command(name="shortcuts",description="أوامر الإشراف • اختصارات السيرفر وطريقة استخدامها")
+    @discord.app_commands.guild_only()
+    async def shortcuts(i:discord.Interaction):
+        await Directory(engine,i.user.id).render(i,True)
+
+
 class Reply:
-    def __init__(self,channel):
-        self.channel=channel
+    def __init__(self,message):
+        self.message=message
 
     async def send_message(self,content=None,*,ephemeral=False,**kwargs):
-        return await self.channel.send(content,allowed_mentions=discord.AllowedMentions.none(),
-            delete_after=10 if ephemeral else None,**kwargs)
+        m=self.message
+        opts=dict(allowed_mentions=discord.AllowedMentions.none(),
+                  delete_after=10 if ephemeral else None,**kwargs)
+        if m.channel.permissions_for(m.guild.me).read_message_history:
+            opts.update(reference=m.to_reference(fail_if_not_exists=False),mention_author=False)
+        return await m.channel.send(content,**opts)
 
 class Confirmation(discord.ui.View):
     def __init__(self,engine,message,name,params,word):
@@ -326,8 +419,7 @@ class Aliases:
         if self.cooldowns.get(key,0)<=now:
             self.cooldowns[key]=now+6
             try:
-                await m.channel.send(f"{m.author.mention} {reason}",delete_after=10,
-                    allowed_mentions=discord.AllowedMentions.none())
+                await Reply(m).send_message(reason,ephemeral=True)
             except discord.HTTPException:
                 LOG.warning("Cannot send shortcut notice in channel %s",m.channel.id)
         return True
@@ -343,7 +435,8 @@ class Aliases:
         if not name:
             return False
         params=parse(m,name,parts[1] if len(parts)>1 else "")
-        if params is None:
+        needs_help=params is None and len(parts)==1 and name in USAGE and name!="clear"
+        if params is None and not needs_help:
             return False
         reason=blocked_reason(name,rule,m.author,m.channel)
         if reason:
@@ -355,7 +448,7 @@ class Aliases:
         if name in {"avatar","balance","afk","userinfo","stats","serverinfo"} and not bot_perms.embed_links:
             return await self.explain(m,"البوت يحتاج صلاحية Embed Links لعرض النتيجة في هذا الروم.")
         context=SimpleNamespace(guild=m.guild,user=m.author,channel=m.channel,
-            permissions=m.channel.permissions_for(m.author),response=Reply(m.channel),
+            permissions=m.channel.permissions_for(m.author),response=Reply(m),
             type=discord.InteractionType.component)
         cmd=resolve(self.bot,name)
         if not await dashboard.allowed(context,cmd):
@@ -364,29 +457,39 @@ class Aliases:
         now=time.monotonic()
         if self.cooldowns.get(key,0)>now:
             return await self.explain(m,"انتظر حتى تنتهي مهلة الاختصار.")
+        if needs_help:
+            try:
+                await context.response.send_message(**instruction(name,parts[0],bot_perms.embed_links))
+            except discord.HTTPException:
+                LOG.warning("Cannot send usage in channel %s",m.channel.id)
+            return True
         self.cooldowns[key]=now+rule["cooldown"]
         try:
-            if rule["delete"] and not m.attachments and m.channel.permissions_for(m.guild.me).manage_messages:
-                try:
-                    await m.delete()
-                except discord.HTTPException:
-                    pass
             if name not in DIRECT:
                 view=Confirmation(self,m,name,params,word)
                 if name=="shop":
                     text="افتح المتجر في لوحة خاصة بك."
                 else:
                     text="متابعة • "+COMMANDS[name][0]
-                view.prompt=await m.channel.send(text,view=view,allowed_mentions=discord.AllowedMentions.none())
-                return True
-            if name=="clear":
+                if bot_perms.embed_links:
+                    card=discord.Embed(title=COMMANDS[name][0],description=usage(name,parts[0]),colour=0x51DCC0)
+                    view.prompt=await context.response.send_message(embed=card,view=view)
+                else:
+                    view.prompt=await context.response.send_message(text,view=view)
+            elif name=="clear":
                 # Never include the shortcut or messages posted after it.
                 try:
-                    await m.channel.purge(limit=params["amount"],before=m)
+                    deleted=await m.channel.purge(limit=params["amount"],before=m)
                 except discord.HTTPException:
                     return await self.explain(m,"تعذّر إكمال المسح. راجع صلاحيات البوت والرسائل المتبقية.")
-                return True
-            await cmd.callback(context,**params)
+                await context.response.send_message(f"تم مسح {len(deleted)} رسالة." if deleted else "ما في رسائل سابقة لمسحها.",ephemeral=True)
+            else:
+                await cmd.callback(context,**params)
+            if rule["delete"] and not m.attachments and bot_perms.manage_messages:
+                try:
+                    await m.delete()
+                except discord.HTTPException:
+                    pass
         except (discord.HTTPException,discord.app_commands.CheckFailure):
             LOG.warning("Shortcut %s failed in guild %s",name,m.guild.id)
         return True

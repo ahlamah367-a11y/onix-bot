@@ -57,7 +57,8 @@ class Integration(unittest.IsolatedAsyncioTestCase):
 
     async def test_commands(self):
         bot = runpy.run_path("mega_bot_upgraded-1.py")["bot"]
-        self.assertEqual(len(bot.tree.get_commands()), 38)
+        self.assertEqual(len(bot.tree.get_commands()), 39)
+        self.assertIsNotNone(bot.tree.get_command("shortcuts"))
         for command in bot.tree.get_commands():
             command.to_dict(bot.tree)
         self.assertIsNone(bot.tree.get_command("ticket-setup"))

@@ -49,8 +49,9 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
 
     def test_map(self):
         slash={c.qualified_name for c in self.bot.tree.walk_commands() if isinstance(c,discord.app_commands.Command)}
-        self.assertEqual(len(slash),63)
-        self.assertTrue(slash<=COMMANDS.keys())
+        self.assertEqual(len(slash),64)
+        self.assertIn("shortcuts",slash)
+        self.assertTrue((slash-{"shortcuts"})<=COMMANDS.keys())
         for name in COMMANDS:
             with self.subTest(name=name):
                 self.assertIsInstance(resolve(self.bot,name),discord.app_commands.Command)
@@ -109,11 +110,14 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         m.channel.permissions_for.return_value=discord.Permissions.all()
         self.assertTrue(await self.a.handle(m))
         m.channel.set_permissions.assert_awaited_once()
+        self.assertIn("تم قفل الشات",m.channel.send.await_args.args[0])
+        self.assertIs(m.channel.send.await_args.kwargs["reference"],m.to_reference.return_value)
         self.a.update({"100":[2,{"unlock":rule("فتح")}]})
         self.assertFalse(await self.a.handle(m))
         m.content="فتح"
         self.assertTrue(await self.a.handle(m))
         self.assertEqual(2,m.channel.set_permissions.await_count)
+        self.assertIn("تم فتح الشات",m.channel.send.await_args.args[0])
     async def test_warning(self):
         m=self.m
         m.content="تحذير <@44> سبام"
@@ -172,7 +176,11 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
             m.channel.purge.reset_mock()
             self.assertTrue(await self.a.handle(m))
             m.channel.purge.assert_awaited_once_with(limit=n,before=m)
-        m.channel.send.assert_not_called()
+        self.assertEqual(m.channel.send.await_count,3)
+        for reply in m.channel.send.await_args_list:
+            self.assertNotIn("view",reply.kwargs)
+            self.assertNotIn("embed",reply.kwargs)
+            self.assertIs(reply.kwargs["reference"],m.to_reference.return_value)
         m.channel.purge.reset_mock()
         for m.content in ("م","م 0","م 101","م -2","م 1 50"):
             self.assertFalse(await self.a.handle(m))
@@ -208,6 +216,56 @@ class TestShortcuts(unittest.IsolatedAsyncioTestCase):
         i.response.edit_message=AsyncMock()
         await view.execute.callback(i)
         i.response.edit_message.assert_awaited_once()
+
+    async def test_custom_usage(self):
+        m=self.m
+        for key in ("ban","kick","warn","timeout","unmute"):
+            self.a.update({"100":[3,{key:dict(rule("خختفو"),cooldown=60)}]})
+            m.content="خختفو"
+            with patch.object(resolve(self.bot,key),"_callback",AsyncMock()) as cb:
+                self.assertTrue(await self.a.handle(m))
+                reply=m.channel.send.await_args.kwargs
+                self.assertIn("خختفو",reply["embed"].fields[0].value)
+                self.assertNotIn("view",reply)
+                self.assertFalse(reply["mention_author"])
+                cb.assert_not_awaited()
+                self.assertNotIn((100,22,key),self.a.cooldowns)
+
+    async def test_moderation_directory_button(self):
+        import onix_dashboard
+        m=self.m
+        i=MagicMock(guild=m.guild,user=m.author,channel=m.channel,permissions=discord.Permissions.all())
+        i.response.send_message=AsyncMock()
+        menu=onix_dashboard.Menu(i,self.bot.onix_registry,"mod")
+        await menu.draw(i,True)
+        button=next(item for item in menu.children if getattr(item,"label",None)=="دليل الاختصارات")
+        i.response.send_message.reset_mock()
+        await button.callback(i)
+        self.assertTrue(i.response.send_message.await_args.kwargs["ephemeral"])
+
+    async def test_directory(self):
+        from onix_aliases import Directory
+        m=self.m
+        i=MagicMock(guild=m.guild,user=m.author,channel=m.channel,permissions=discord.Permissions.all())
+        i.response.send_message=AsyncMock()
+        i.response.edit_message=AsyncMock()
+        self.a.update({"100":[3,{"ban":dict(rule("حظر"),words=["حظر","خختفو"]),
+            "clear":rule("م"),"lock":dict(rule("ق"),words=["ق"+str(n) for n in range(9)]),
+            "kick":dict(rule("مخفي"),deny_roles=["55"]),"warn":dict(rule("معطل"),enabled=False)}]})
+        view=Directory(self.a,22)
+        await view.render(i,True)
+        msg=i.response.send_message.await_args.kwargs
+        self.assertTrue(msg["ephemeral"])
+        self.assertIn("خختفو @عضو",msg["embed"].description)
+        self.assertIn("م عدد",msg["embed"].description)
+        await view.next_page.callback(i)
+        body=i.response.edit_message.await_args.kwargs["embed"].description
+        self.assertIn("ق8",body)
+        self.assertNotIn("مخفي",body)
+        self.assertNotIn("معطل",body)
+        self.a.last-=40
+        await view.previous.callback(i)
+        self.assertIn("مزامنة",i.response.edit_message.await_args.kwargs["embed"].description)
 
     async def test_cooldown(self):
         m=self.m
