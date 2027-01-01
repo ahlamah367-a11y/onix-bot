@@ -168,6 +168,12 @@ def load_database(backup=False):
         database.update(json.loads(target.read_text(encoding="utf-8")))
     elif backup:
         raise FileNotFoundError(target)
+    database = normalize_ticket_database(database)
+    write_atomic(path(), database)
+    return database
+
+
+def normalize_ticket_database(database):
     if "panels" not in database:
         database["panels"] = {}
 
@@ -213,7 +219,6 @@ def load_database(backup=False):
             max(_existing_type_numbers, default=0)
         )
 
-    write_atomic(path(), database)
     return database
 
 def make_embed(title, description, color=discord.Color.blue()):
@@ -450,33 +455,85 @@ async def backup_tickets(interaction: discord.Interaction):
 @admin.command(name="restore-backup",
     description="استرجاع نسخة احتياطية"
 )
-async def restore_backup(interaction:discord.Interaction):
+@app_commands.describe(file="ملف النسخة الاحتياطية لهذا السيرفر من backup-tickets")
+async def restore_backup(interaction: discord.Interaction, file: discord.Attachment = None):
+    guild = interaction.guild
+    if not guild or not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("❌ للمشرفين فقط", ephemeral=True)
 
-    if not interaction.user.guild_permissions.administrator:
-        await interaction.response.send_message(
-            "❌ للمشرفين فقط",
-            ephemeral=True
-        )
-        return
+    bind(guild)
+    if file and (file.filename != path(True).name or file.size > 16 * 1024 * 1024):
+        return await interaction.response.send_message(
+            f"ارفع الملف الأصلي باسم {path(True).name} حتى 16 ميغابايت.", ephemeral=True)
+    if not file and not path(True).exists():
+        return await interaction.response.send_message(
+            "اختر ملف النسخة الاحتياطية من جهازك في خانة file.", ephemeral=True)
 
-    if not os.path.exists(path(True)):
-        await interaction.response.send_message(
-            "❌ لا يوجد نسخة احتياطية",
-            ephemeral=True
-        )
-        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        raw = await file.read() if file else path(True).read_bytes()
+        restored = parse_ticket_backup(raw)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, discord.HTTPException, RecursionError):
+        return await interaction.followup.send("تعذّر قراءة نسخة التكتات. اختر ملف JSON الأصلي.", ephemeral=True)
 
-    _stores[_guild_id.get()] = load_database(backup=True)
+    # Check panel ownership before attaching persistent views to existing messages.
+    views = []
+    skipped = 0
+    for key, panel in restored["panels"].items():
+        if not panel.get("message_id"):
+            continue
+        channel = guild.get_channel(int(panel["channel"]))
+        try:
+            if not channel or not hasattr(channel, "fetch_message"):
+                skipped += 1
+                continue
+            message = await channel.fetch_message(int(panel["message_id"]))
+            if message.author.id != interaction.client.user.id or not any(
+                getattr(item, "custom_id", None) == f"ticket_select_{key}"
+                for row in message.components for item in getattr(row, "children", ())
+            ):
+                skipped += 1
+                continue
+            views.append((key, message.id))
+        except discord.HTTPException:
+            skipped += 1
 
-    await interaction.response.send_message(
-        embed=make_embed(
-            "✅ تم الاسترجاع",
-            "تم استرجاع قاعدة بيانات التذاكر بنجاح.",
-            discord.Color.green()
-        ),
-        ephemeral=True
-    )
+    current = db()
+    if file and any(current[k] for k in ("tickets", "panels", "open_tickets")):
+        return await interaction.followup.send(
+            "يوجد نظام تكتات على السيرفر. لم يتم استبدال بياناته بالملف.", ephemeral=True)
+    try:
+        _stores[guild.id] = restored
+        registered = [(TicketPanel(key), mid) for key, mid in views]
+        write_atomic(path(), restored)
+    except Exception:
+        _stores[guild.id] = current
+        log.exception("Ticket restore failed for %s", guild.id)
+        return await interaction.followup.send("تعذّر حفظ النسخة. تم إبقاء البيانات السابقة.", ephemeral=True)
+    for view, mid in registered:
+        interaction.client.add_view(view, message_id=mid)
+    await interaction.followup.send(
+        f"✅ تم استرجاع التكتات وربط {len(registered)} بانل. تعذر ربط {skipped}.", ephemeral=True)
 
+
+def parse_ticket_backup(raw):
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in
+            ("tickets", "panels", "open_tickets", "stats", "auto_setup", "log_channels")):
+        raise ValueError("Invalid ticket backup")
+    for key, ticket in data["tickets"].items():
+        if not isinstance(ticket.get("name"), str) or not 1 <= len(key) <= 100:
+            raise ValueError("Invalid ticket type")
+    for key, panel in data["panels"].items():
+        if len(key) > 86 or not isinstance(panel.get("tickets"), list):
+            raise ValueError("Invalid panel")
+        if panel.get("message_id") and not all(str(panel.get(k)).isdecimal() and len(str(panel[k])) <= 20
+                                               for k in ("channel", "message_id")):
+            raise ValueError("Invalid message reference")
+    for cid, row in data["open_tickets"].items():
+        if not cid.isdecimal() or not isinstance(row.get("type"), str):
+            raise ValueError("Invalid ticket channel")
+    return normalize_ticket_database(data)
 
 
 @admin.command(name="add-manager",
@@ -916,11 +973,11 @@ async def publish_panel(interaction, panel_id, attachment=None):
     kwargs = {}
     if attachment:
         filename = "panel." + IMAGE_TYPES[attachment.content_type]
-        kwargs["file"] = await attachment.to_file(filename=filename)
+        kwargs["image"] = (await attachment.read(), filename, False)
         embed.set_image(url="attachment://" + filename)
     elif panel.get("image"):
         embed.set_image(url=panel["image"])
-    message = await interaction.channel.send(embed=embed, view=TicketPanel(panel_id), **kwargs)
+    message = await deliver_ticket_panel(interaction.channel.send, TicketPanel(panel_id), embed=embed, **kwargs)
     panel["message_id"] = message.id
     if attachment and message.attachments:
         panel["image"] = message.attachments[0].url
@@ -1163,7 +1220,7 @@ async def refresh_panel_message(guild, panel_id):
 
     try:
         message = await channel.fetch_message(panel.get("message_id"))
-        await message.edit(view=TicketPanel(panel_id))
+        await deliver_ticket_panel(message.edit, TicketPanel(panel_id))
         return True
     except Exception as e:
         print(f"Panel refresh error: {e}")
@@ -1336,6 +1393,45 @@ async def panel_tickets(
 # القوائم والبانل الموحد
 # ==================================
 
+def panel_option_emoji(value):
+    """Keep Discord mentions and Unicode. Reject placeholders and plain text."""
+    value = value.strip() if isinstance(value, str) else ""
+    if re.fullmatch(r"<a?:[a-zA-Z0-9_]{1,32}:[0-9]{15,20}>", value):
+        return value
+    if re.fullmatch(r"[0-9#*]\ufe0f?\u20e3", value):
+        return value
+    if not value or len(value) > 32 or re.search(r"[\x00-\x7f\s]", value):
+        return "🎫"
+    if not re.search(r"[\u00a9\u00ae\u203c-\u3299\U0001f000-\U0001faff]", value):
+        return "🎫"
+    return value
+
+
+async def deliver_ticket_panel(send, view, *, image=None, **kwargs):
+    """Retry a rejected component payload once, without changing stored settings."""
+    def payload():
+        if image is None:
+            return kwargs
+        data, filename, editing = image
+        upload = discord.File(io.BytesIO(data), filename=filename)
+        return dict(kwargs, attachments=[upload]) if editing else dict(kwargs, file=upload)
+
+    try:
+        return await send(view=view, **payload())
+    except discord.HTTPException as exc:
+        if exc.code != 50035:
+            raise
+        indices = re.findall(r"options\.(\d+)\.emoji\b", exc.text or "")
+        options = view.children[0].options
+        bad = {int(i) for i in indices if int(i) < len(options) - 1}
+        if not bad:
+            raise
+        for index in bad:
+            options[index].emoji = "🎫"
+        log.warning("Replaced rejected ticket emoji in panel %s, options %s", view.panel_id, sorted(bad))
+    return await send(view=view, **payload())
+
+
 class TicketSelect(discord.ui.Select):
 
     def __init__(self, panel_id):
@@ -1358,7 +1454,7 @@ class TicketSelect(discord.ui.Select):
                             "panel_description",
                             data.get("description", "فتح تذكرة")
                         )[:100],
-                        emoji=data.get("emoji", "🎫")
+                        emoji=panel_option_emoji(data.get("emoji"))
                     )
                 )
 
@@ -1391,9 +1487,8 @@ class TicketSelect(discord.ui.Select):
         ticket_type = self.values[0]
 
         if ticket_type == "refresh_menu":
-            await interaction.response.edit_message(
-                view=TicketPanel(self.panel_id)
-            )
+            await interaction.response.defer()
+            await deliver_ticket_panel(interaction.edit_original_response, TicketPanel(self.panel_id))
             return
 
         if ticket_type == "none":
@@ -3446,12 +3541,7 @@ async def publish_web_panel(guild, value, job_id):
                 if max(pic.size)>1920:
                     raise ValueError("Image too large")
                 pic.save(buf,"JPEG",quality=92)
-            buf.seek(0)
-            upload=discord.File(buf,filename="panel.jpg")
-            if msg:
-                kwargs["attachments"]=[upload]
-            else:
-                kwargs["file"]=upload
+            kwargs["image"] = (buf.getvalue(), "panel.jpg", bool(msg))
             embed.set_image(url="attachment://panel.jpg")
     new_type=None
     if value["newType"]:
@@ -3475,7 +3565,7 @@ async def publish_web_panel(guild, value, job_id):
         if new_type:
             del data["tickets"][tid]
     send=msg.edit if msg else channel.send
-    sent=await send(embed=embed,view=view,allowed_mentions=discord.AllowedMentions.none(),**kwargs)
+    sent=await deliver_ticket_panel(send,view,embed=embed,allowed_mentions=discord.AllowedMentions.none(),**kwargs)
     panel["message_id"]=sent.id
     if mode=="upload" and sent.attachments:
         panel["image"]=sent.attachments[0].url
