@@ -168,6 +168,12 @@ def load_database(backup=False):
         database.update(json.loads(target.read_text(encoding="utf-8")))
     elif backup:
         raise FileNotFoundError(target)
+    database = normalize_ticket_database(database)
+    write_atomic(path(), database)
+    return database
+
+
+def normalize_ticket_database(database):
     if "panels" not in database:
         database["panels"] = {}
 
@@ -213,7 +219,6 @@ def load_database(backup=False):
             max(_existing_type_numbers, default=0)
         )
 
-    write_atomic(path(), database)
     return database
 
 def make_embed(title, description, color=discord.Color.blue()):
@@ -450,33 +455,85 @@ async def backup_tickets(interaction: discord.Interaction):
 @admin.command(name="restore-backup",
     description="استرجاع نسخة احتياطية"
 )
-async def restore_backup(interaction:discord.Interaction):
+@app_commands.describe(file="ملف النسخة الاحتياطية لهذا السيرفر من backup-tickets")
+async def restore_backup(interaction: discord.Interaction, file: discord.Attachment = None):
+    guild = interaction.guild
+    if not guild or not interaction.user.guild_permissions.administrator:
+        return await interaction.response.send_message("❌ للمشرفين فقط", ephemeral=True)
 
-    if not interaction.user.guild_permissions.administrator:
-        await interaction.response.send_message(
-            "❌ للمشرفين فقط",
-            ephemeral=True
-        )
-        return
+    bind(guild)
+    if file and (file.filename != path(True).name or file.size > 16 * 1024 * 1024):
+        return await interaction.response.send_message(
+            f"ارفع الملف الأصلي باسم {path(True).name} حتى 16 ميغابايت.", ephemeral=True)
+    if not file and not path(True).exists():
+        return await interaction.response.send_message(
+            "اختر ملف النسخة الاحتياطية من جهازك في خانة file.", ephemeral=True)
 
-    if not os.path.exists(path(True)):
-        await interaction.response.send_message(
-            "❌ لا يوجد نسخة احتياطية",
-            ephemeral=True
-        )
-        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        raw = await file.read() if file else path(True).read_bytes()
+        restored = parse_ticket_backup(raw)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, discord.HTTPException, RecursionError):
+        return await interaction.followup.send("تعذّر قراءة نسخة التكتات. اختر ملف JSON الأصلي.", ephemeral=True)
 
-    _stores[_guild_id.get()] = load_database(backup=True)
+    # Check panel ownership before attaching persistent views to existing messages.
+    views = []
+    skipped = 0
+    for key, panel in restored["panels"].items():
+        if not panel.get("message_id"):
+            continue
+        channel = guild.get_channel(int(panel["channel"]))
+        try:
+            if not channel or not hasattr(channel, "fetch_message"):
+                skipped += 1
+                continue
+            message = await channel.fetch_message(int(panel["message_id"]))
+            if message.author.id != interaction.client.user.id or not any(
+                getattr(item, "custom_id", None) == f"ticket_select_{key}"
+                for row in message.components for item in getattr(row, "children", ())
+            ):
+                skipped += 1
+                continue
+            views.append((key, message.id))
+        except discord.HTTPException:
+            skipped += 1
 
-    await interaction.response.send_message(
-        embed=make_embed(
-            "✅ تم الاسترجاع",
-            "تم استرجاع قاعدة بيانات التذاكر بنجاح.",
-            discord.Color.green()
-        ),
-        ephemeral=True
-    )
+    current = db()
+    if file and any(current[k] for k in ("tickets", "panels", "open_tickets")):
+        return await interaction.followup.send(
+            "يوجد نظام تكتات على السيرفر. لم يتم استبدال بياناته بالملف.", ephemeral=True)
+    try:
+        _stores[guild.id] = restored
+        registered = [(TicketPanel(key), mid) for key, mid in views]
+        write_atomic(path(), restored)
+    except Exception:
+        _stores[guild.id] = current
+        log.exception("Ticket restore failed for %s", guild.id)
+        return await interaction.followup.send("تعذّر حفظ النسخة. تم إبقاء البيانات السابقة.", ephemeral=True)
+    for view, mid in registered:
+        interaction.client.add_view(view, message_id=mid)
+    await interaction.followup.send(
+        f"✅ تم استرجاع التكتات وربط {len(registered)} بانل. تعذر ربط {skipped}.", ephemeral=True)
 
+
+def parse_ticket_backup(raw):
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in
+            ("tickets", "panels", "open_tickets", "stats", "auto_setup", "log_channels")):
+        raise ValueError("Invalid ticket backup")
+    for key, ticket in data["tickets"].items():
+        if not isinstance(ticket.get("name"), str) or not 1 <= len(key) <= 100:
+            raise ValueError("Invalid ticket type")
+    for key, panel in data["panels"].items():
+        if len(key) > 86 or not isinstance(panel.get("tickets"), list):
+            raise ValueError("Invalid panel")
+        if panel.get("message_id") and not all(str(panel.get(k)).isdecimal() and len(str(panel[k])) <= 20
+                                               for k in ("channel", "message_id")):
+            raise ValueError("Invalid message reference")
+    for cid, row in data["open_tickets"].items():
+        if not cid.isdecimal() or not isinstance(row.get("type"), str):
+            raise ValueError("Invalid ticket channel")
+    return normalize_ticket_database(data)
 
 
 @admin.command(name="add-manager",
