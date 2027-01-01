@@ -452,17 +452,58 @@ async def backup_tickets(interaction: discord.Interaction):
 
 
 
-@admin.command(name="restore-backup",
-    description="استرجاع نسخة احتياطية"
-)
-@app_commands.describe(file="ملف النسخة الاحتياطية لهذا السيرفر من backup-tickets")
-async def restore_backup(interaction: discord.Interaction, file: discord.Attachment = None):
+def merge_ticket_types(current, incoming):
+    """Update matching types by name, never import history or overwrite unrelated IDs."""
+    from copy import deepcopy
+    result = deepcopy(current)
+    types = result["tickets"]
+    counter = result["meta"]["ticket_type_counter"]
+    matched, added, seen = set(), [], set()
+    for item in incoming["tickets"].values():
+        name = item["name"].strip().casefold()
+        keys = [k for k, t in types.items() if t["name"].strip().casefold() == name]
+        if not name or name in seen or len(keys) > 1:
+            raise ValueError("Ambiguous ticket name")
+        seen.add(name)
+        if keys:
+            key = keys[0]
+            matched.add(key)
+        else:
+            counter += 1
+            key = f"ticket_{counter}"
+            types[key] = default_ticket()
+            added.append(key)
+        for field in default_ticket():
+            if field in item and field not in ("counter", "opened", "closed", "last_activity", "ratings", "notes", "added_members"):
+                types[key][field] = deepcopy(item[field])
+    result["meta"]["ticket_type_counter"] = counter
+    # Link new choices only if the existing group identifies a single matching panel.
+    targets = [p for p in result["panels"].values() if matched and set(p["tickets"]) == matched]
+    if len(targets) == 1 and len(targets[0]["tickets"]) + len(added) <= 24:
+        targets[0]["tickets"].extend(added)
+    return result
+
+
+@admin.command(name="restore-backup", description="استرجاع نسخة أو دمج أنواع التذاكر أو استبدال البيانات")
+@app_commands.describe(file="ملف النسخة الاحتياطية لهذا السيرفر", mode="طريقة تطبيق الملف",
+                       confirm="اختر نعم فقط لتأكيد استبدال كل البيانات الحالية")
+@app_commands.choices(mode=[
+    app_commands.Choice(name="دمج الأنواع وحفظ التكتات والعدّادات", value="merge"),
+    app_commands.Choice(name="استبدال كل البيانات بالنسخة", value="replace"),
+])
+async def restore_backup(interaction: discord.Interaction, file: discord.Attachment = None,
+                         mode: str = "safe", confirm: bool = False):
     guild = interaction.guild
     if not guild or not interaction.user.guild_permissions.administrator:
         return await interaction.response.send_message("❌ للمشرفين فقط", ephemeral=True)
 
     bind(guild)
-    if file and (file.filename != path(True).name or file.size > 16 * 1024 * 1024):
+    if mode == "replace" and not confirm:
+        return await interaction.response.send_message(
+            "الاستبدال يمسح إعدادات وسجلات التكتات الحالية ويستبدلها بالملف. للتأكيد اختر confirm: True أو استخدم الدمج.",
+            ephemeral=True)
+    if file and (not re.fullmatch(rf"{guild.id}\.backup(?:[ _]?\(\d+\))?\.json", file.filename)
+                 or file.size > 16 * 1024 * 1024):
         return await interaction.response.send_message(
             f"ارفع الملف الأصلي باسم {path(True).name} حتى 16 ميغابايت.", ephemeral=True)
     if not file and not path(True).exists():
@@ -475,6 +516,21 @@ async def restore_backup(interaction: discord.Interaction, file: discord.Attachm
         restored = parse_ticket_backup(raw)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, discord.HTTPException, RecursionError):
         return await interaction.followup.send("تعذّر قراءة نسخة التكتات. اختر ملف JSON الأصلي.", ephemeral=True)
+
+    current = db()
+    before = json.dumps(current, ensure_ascii=False)
+    occupied = any(current[k] for k in ("tickets", "panels", "open_tickets")) or current != normalize_ticket_database(default_database())
+    merging = occupied and mode == "merge"
+    if occupied and mode not in ("merge", "replace"):
+        return await interaction.followup.send("اختر mode ثم دمج الأنواع لحفظ التكتات أو استبدال كل البيانات مع تأكيد.", ephemeral=True)
+    if merging:
+        try:
+            restored = merge_ticket_types(current, restored)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return await interaction.followup.send("لم يتم الدمج. تحقق من أسماء الأنواع وتكرارها.", ephemeral=True)
+    if occupied and mode == "replace":
+        await interaction.followup.send("نسخة من بياناتك قبل الاستبدال. احتفظ بها.",
+            file=discord.File(io.BytesIO(before.encode()), filename=path(True).name), ephemeral=True)
 
     # Check panel ownership before attaching persistent views to existing messages.
     views = []
@@ -494,26 +550,34 @@ async def restore_backup(interaction: discord.Interaction, file: discord.Attachm
             ):
                 skipped += 1
                 continue
-            views.append((key, message.id))
+            views.append((key, message))
         except discord.HTTPException:
             skipped += 1
 
-    current = db()
-    if file and any(current[k] for k in ("tickets", "panels", "open_tickets")):
-        return await interaction.followup.send(
-            "يوجد نظام تكتات على السيرفر. لم يتم استبدال بياناته بالملف.", ephemeral=True)
+    if db() is not current or json.dumps(current, ensure_ascii=False) != before:
+        return await interaction.followup.send("تغيرت بيانات التكتات أثناء القراءة. أعد المحاولة.", ephemeral=True)
     try:
+        if occupied:
+            write_atomic(path(True), current)
         _stores[guild.id] = restored
-        registered = [(TicketPanel(key), mid) for key, mid in views]
+        registered = [(TicketPanel(key), message) for key, message in views]
         write_atomic(path(), restored)
     except Exception:
         _stores[guild.id] = current
         log.exception("Ticket restore failed for %s", guild.id)
         return await interaction.followup.send("تعذّر حفظ النسخة. تم إبقاء البيانات السابقة.", ephemeral=True)
-    for view, mid in registered:
-        interaction.client.add_view(view, message_id=mid)
+    failed = 0
+    for view, message in registered:
+        interaction.client.add_view(view, message_id=message.id)
+        if merging:
+            try:
+                await deliver_ticket_panel(message.edit, view)
+            except discord.HTTPException:
+                failed += 1
+    action = "تم دمج الأنواع وحفظ العدّادات والتكتات" if merging else "تم استرجاع التكتات"
     await interaction.followup.send(
-        f"✅ تم استرجاع التكتات وربط {len(registered)} بانل. تعذر ربط {skipped}.", ephemeral=True)
+        f"✅ {action}. عدد الأنواع {len(restored['tickets'])}. ربط {len(registered)} بانل. تعذر ربط {skipped} وتحديث {failed}.",
+        ephemeral=True)
 
 
 def parse_ticket_backup(raw):
