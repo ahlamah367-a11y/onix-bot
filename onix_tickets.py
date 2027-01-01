@@ -916,11 +916,11 @@ async def publish_panel(interaction, panel_id, attachment=None):
     kwargs = {}
     if attachment:
         filename = "panel." + IMAGE_TYPES[attachment.content_type]
-        kwargs["file"] = await attachment.to_file(filename=filename)
+        kwargs["image"] = (await attachment.read(), filename, False)
         embed.set_image(url="attachment://" + filename)
     elif panel.get("image"):
         embed.set_image(url=panel["image"])
-    message = await interaction.channel.send(embed=embed, view=TicketPanel(panel_id), **kwargs)
+    message = await deliver_ticket_panel(interaction.channel.send, TicketPanel(panel_id), embed=embed, **kwargs)
     panel["message_id"] = message.id
     if attachment and message.attachments:
         panel["image"] = message.attachments[0].url
@@ -1163,7 +1163,7 @@ async def refresh_panel_message(guild, panel_id):
 
     try:
         message = await channel.fetch_message(panel.get("message_id"))
-        await message.edit(view=TicketPanel(panel_id))
+        await deliver_ticket_panel(message.edit, TicketPanel(panel_id))
         return True
     except Exception as e:
         print(f"Panel refresh error: {e}")
@@ -1336,6 +1336,45 @@ async def panel_tickets(
 # القوائم والبانل الموحد
 # ==================================
 
+def panel_option_emoji(value):
+    """Keep Discord mentions and Unicode. Reject placeholders and plain text."""
+    value = value.strip() if isinstance(value, str) else ""
+    if re.fullmatch(r"<a?:[a-zA-Z0-9_]{1,32}:[0-9]{15,20}>", value):
+        return value
+    if re.fullmatch(r"[0-9#*]\ufe0f?\u20e3", value):
+        return value
+    if not value or len(value) > 32 or re.search(r"[\x00-\x7f\s]", value):
+        return "🎫"
+    if not re.search(r"[\u00a9\u00ae\u203c-\u3299\U0001f000-\U0001faff]", value):
+        return "🎫"
+    return value
+
+
+async def deliver_ticket_panel(send, view, *, image=None, **kwargs):
+    """Retry a rejected component payload once, without changing stored settings."""
+    def payload():
+        if image is None:
+            return kwargs
+        data, filename, editing = image
+        upload = discord.File(io.BytesIO(data), filename=filename)
+        return dict(kwargs, attachments=[upload]) if editing else dict(kwargs, file=upload)
+
+    try:
+        return await send(view=view, **payload())
+    except discord.HTTPException as exc:
+        if exc.code != 50035:
+            raise
+        indices = re.findall(r"options\.(\d+)\.emoji\b", exc.text or "")
+        options = view.children[0].options
+        bad = {int(i) for i in indices if int(i) < len(options) - 1}
+        if not bad:
+            raise
+        for index in bad:
+            options[index].emoji = "🎫"
+        log.warning("Replaced rejected ticket emoji in panel %s, options %s", view.panel_id, sorted(bad))
+    return await send(view=view, **payload())
+
+
 class TicketSelect(discord.ui.Select):
 
     def __init__(self, panel_id):
@@ -1358,7 +1397,7 @@ class TicketSelect(discord.ui.Select):
                             "panel_description",
                             data.get("description", "فتح تذكرة")
                         )[:100],
-                        emoji=data.get("emoji", "🎫")
+                        emoji=panel_option_emoji(data.get("emoji"))
                     )
                 )
 
@@ -1391,9 +1430,8 @@ class TicketSelect(discord.ui.Select):
         ticket_type = self.values[0]
 
         if ticket_type == "refresh_menu":
-            await interaction.response.edit_message(
-                view=TicketPanel(self.panel_id)
-            )
+            await interaction.response.defer()
+            await deliver_ticket_panel(interaction.edit_original_response, TicketPanel(self.panel_id))
             return
 
         if ticket_type == "none":
@@ -3446,12 +3484,7 @@ async def publish_web_panel(guild, value, job_id):
                 if max(pic.size)>1920:
                     raise ValueError("Image too large")
                 pic.save(buf,"JPEG",quality=92)
-            buf.seek(0)
-            upload=discord.File(buf,filename="panel.jpg")
-            if msg:
-                kwargs["attachments"]=[upload]
-            else:
-                kwargs["file"]=upload
+            kwargs["image"] = (buf.getvalue(), "panel.jpg", bool(msg))
             embed.set_image(url="attachment://panel.jpg")
     new_type=None
     if value["newType"]:
@@ -3475,7 +3508,7 @@ async def publish_web_panel(guild, value, job_id):
         if new_type:
             del data["tickets"][tid]
     send=msg.edit if msg else channel.send
-    sent=await send(embed=embed,view=view,allowed_mentions=discord.AllowedMentions.none(),**kwargs)
+    sent=await deliver_ticket_panel(send,view,embed=embed,allowed_mentions=discord.AllowedMentions.none(),**kwargs)
     panel["message_id"]=sent.id
     if mode=="upload" and sent.attachments:
         panel["image"]=sent.attachments[0].url
