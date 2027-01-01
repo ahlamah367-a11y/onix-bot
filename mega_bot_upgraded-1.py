@@ -3397,6 +3397,46 @@ from onix_control import Control
 shortcuts.control = Control(globals())
 
 
+def matching_emojis(guild, query):
+    needle = (query or "").strip().strip(":").casefold()
+    return sorted(
+        (e for e in guild.emojis if e.name and (needle in e.name.casefold() or needle == str(e.id))),
+        key=lambda e: (e.name.casefold(), e.id),
+    )
+
+
+@bot.tree.command(name="emojis", description="عرض أكواد إيموجيات السيرفر الثابتة والمتحركة للنسخ")
+@app_commands.guild_only()
+@app_commands.describe(name="اختياري، اختر إيموجي أو اكتب جزءاً من اسمه أو رقمه")
+async def server_emoji_codes(interaction: discord.Interaction, name: str = ""):
+    matches = matching_emojis(interaction.guild, name)
+    send = interaction.response.send_message
+    if not matches:
+        return await send("ما لقيت إيموجي بهذا الاسم أو الرقم." if name else
+                          "ما في إيموجيات مخصصة مرفوعة على هذا السيرفر.", ephemeral=True)
+    if len(matches) == 1:
+        # Plain code block so that mobile copy retains the angle brackets.
+        return await send(f"```\n{matches[0]}\n```", ephemeral=True)
+
+    lines = [f"{e}  `{e}`" for e in matches]
+    header = f"**أكواد الإيموجيات • {len(matches)}**\nللنسخ الفردي اختر الإيموجي من خانة `name`.\n"
+    if len(matches) <= 15 and len(header) + len("\n".join(lines)) <= 2000:
+        return await send(header + "\n".join(lines), ephemeral=True)
+    codes = "\n".join(str(e) for e in matches)
+    attachment = discord.File(io.BytesIO(codes.encode("utf-8")), filename="emojis.txt")
+    await send(header + "كل الأكواد بالملف، كل إيموجي بسطر.", file=attachment, ephemeral=True)
+
+
+@server_emoji_codes.autocomplete("name")
+async def suggest_server_emoji(interaction: discord.Interaction, current: str):
+    if not interaction.guild:
+        return []
+    return [
+        app_commands.Choice(name=f"{e.name} • {'متحرك' if e.animated else 'ثابت'} • {e.id}", value=str(e.id))
+        for e in matching_emojis(interaction.guild, current)[:25]
+    ]
+
+
 if __name__ == "__main__":
     token = os.getenv("DISCORD_TOKEN")
     if not token:
